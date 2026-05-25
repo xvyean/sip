@@ -89,7 +89,6 @@ import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import javax.imageio.ImageIO
 import javax.swing.ImageIcon
 import javax.swing.JFileChooser
 import javax.swing.JLabel
@@ -403,7 +402,9 @@ private fun DesktopRoot(
                 },
                 audioRecording = recorder.isRecording(),
                 onOpenAttachment = { attachment ->
-                    scope.launch { container.messagingService.openAttachment(attachment) }
+                    scope.launch {
+                        runCatching { container.messagingService.openAttachment(attachment) }
+                    }
                 },
                 onLoadAttachmentPreview = { attachment ->
                     withContext(Dispatchers.IO) { container.messagingService.downloadAttachment(attachment) }
@@ -1486,17 +1487,13 @@ private fun DesktopImageAttachmentPreview(
     var image by remember(attachment.fileId, attachment.localPath, attachment.remoteUrl) {
         mutableStateOf<BufferedImage?>(null)
     }
+    var failed by remember(attachment.fileId, attachment.localPath, attachment.remoteUrl) {
+        mutableStateOf(false)
+    }
     LaunchedEffect(attachment.fileId, attachment.localPath, attachment.remoteUrl) {
-        image = withContext(Dispatchers.IO) {
-            val local = bestDesktopImageSource(
-                localPath = attachment.localPath,
-                thumbnailUrl = attachment.thumbnailUrl,
-                remoteUrl = attachment.remoteUrl
-            )
-            val localFile = local?.let { File(it) }?.takeIf { it.exists() }
-            val sourceFile = localFile ?: runCatching { onLoadAttachmentPreview(attachment) }.getOrNull()
-            sourceFile?.takeIf { it.exists() }?.let { ImageIO.read(it) }
-        }
+        failed = false
+        image = loadDesktopImageAttachmentPreview(attachment, onLoadAttachmentPreview)
+        failed = image == null
     }
     Box(
         modifier = Modifier
@@ -1510,7 +1507,7 @@ private fun DesktopImageAttachmentPreview(
         val current = image
         if (current == null) {
             Text(
-                "图片加载中",
+                if (failed) "图片无法加载" else "图片加载中",
                 color = if (outgoing) Color.White else Color(0xFF6B7270),
                 style = MaterialTheme.typography.caption
             )

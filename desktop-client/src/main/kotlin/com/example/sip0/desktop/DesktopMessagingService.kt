@@ -262,11 +262,23 @@ class DesktopMessagingService(
         val safeName = attachment.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val target = cacheDir.resolve("downloads").resolve("${attachment.fileId}_$safeName").toFile()
         if (!target.exists()) {
-            val body = fileApi.downloadByUrl(attachment.remoteUrl)
-            body.byteStream().use { input ->
-                target.outputStream().use { output ->
-                    input.copyTo(output)
+            val temp = target.resolveSibling("${target.name}.part")
+            if (temp.exists()) temp.delete()
+            val body = fileApi.downloadContent(attachment.fileId)
+            try {
+                body.byteStream().use { input ->
+                    temp.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
                 }
+                if (target.exists()) target.delete()
+                if (!temp.renameTo(target)) {
+                    temp.copyTo(target, overwrite = true)
+                    temp.delete()
+                }
+            } catch (error: Throwable) {
+                temp.delete()
+                throw error
             }
         }
         database.updateAttachmentLocalPath(ownerUserId, attachment.fileId, target.absolutePath)
