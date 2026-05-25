@@ -82,6 +82,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
 import org.bytedeco.javacv.FFmpegLogCallback
+import java.awt.FileDialog
+import java.awt.Frame
 import java.io.File
 import java.awt.image.BufferedImage
 import java.nio.file.Files
@@ -90,7 +92,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import javax.swing.ImageIcon
-import javax.swing.JFileChooser
 import javax.swing.JLabel
 import javax.swing.SwingConstants
 
@@ -2112,9 +2113,18 @@ private fun DesktopCallVideoPanel(
 }
 
 private fun pickFile(): File? {
-    val chooser = JFileChooser()
-    val result = chooser.showOpenDialog(null)
-    return if (result == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+    return runCatching {
+        val dialog = FileDialog(null as Frame?, "Select file", FileDialog.LOAD).apply {
+            isMultipleMode = false
+        }
+        dialog.isVisible = true
+        selectedNativeDialogFile(dialog.directory, dialog.file)
+    }.getOrNull()
+}
+
+internal fun selectedNativeDialogFile(directory: String?, file: String?): File? {
+    if (file.isNullOrBlank()) return null
+    return File(directory.orEmpty(), file)
 }
 
 private fun detectMime(file: File): String {
