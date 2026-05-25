@@ -96,9 +96,9 @@ import javax.swing.JLabel
 import javax.swing.SwingConstants
 
 internal enum class DesktopTab(val title: String) {
-    CHATS("浼氳瘽"),
-    FRIENDS("濂藉弸"),
-    CALL("閫氳瘽"),
+    CHATS("会话"),
+    FRIENDS("好友"),
+    CALL("通话"),
     MONITOR("Monitor")
 }
 
@@ -624,7 +624,7 @@ private fun DesktopGroupCallInviteSelectorDialog(
                             onCandidatesChange(setAllGroupCallInviteCandidatesSelected(candidates, selected = false))
                         }
                     ) {
-                        Text("娓呯┖")
+                        Text("清空")
                     }
                 }
                 if (candidates.isEmpty()) {
@@ -673,7 +673,7 @@ private fun DesktopGroupCallInviteSelectorDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("鍙栨秷")
+                Text("取消")
             }
         }
     )
@@ -710,7 +710,7 @@ private fun DesktopNavRail(
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             IconButton(onClick = onRefresh, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Default.Refresh, contentDescription = "鍒锋柊", tint = Color(0xFFB9C5C0))
+                Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = Color(0xFFB9C5C0))
             }
             IconButton(onClick = onLogout, modifier = Modifier.size(44.dp)) {
                 Icon(Icons.Default.Logout, contentDescription = "退出", tint = Color(0xFFB9C5C0))
@@ -907,25 +907,25 @@ private fun LoginScreen(
                 OutlinedTextField(
                     value = state.username,
                     onValueChange = onUsernameChanged,
-                    label = { Text("SIP 鐢ㄦ埛") },
+                    label = { Text("SIP 用户") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = state.password,
                     onValueChange = onPasswordChanged,
-                    label = { Text("瀵嗙爜") },
+                    label = { Text("密码") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = state.serverIp,
                     onValueChange = onServerIpChanged,
-                    label = { Text("鏈嶅姟鍣?IP") },
+                    label = { Text("服务器 IP") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(state.status)
                 Text(messagingStatus)
                 Button(onClick = onLogin, modifier = Modifier.fillMaxWidth()) {
-                    Text("鐧诲綍")
+                    Text("登录")
                 }
             }
         }
@@ -1217,7 +1217,7 @@ private fun DesktopGroupCallInvitePrompt(
                     color = Color.White
                 )
                 Text(
-                    "${session.groupTitle} 路 ${desktopGroupCallMemberSummary(session.participants.map { it.state })}",
+                    "${session.groupTitle} · ${desktopGroupCallMemberSummary(session.participants.map { it.state })}",
                     style = MaterialTheme.typography.caption,
                     color = Color(0xFFD9E7E1),
                     maxLines = 1,
@@ -1225,8 +1225,8 @@ private fun DesktopGroupCallInvitePrompt(
                 )
             }
             Button(onClick = onJoin) { Text(desktopGroupCallEntryActionLabel(state.productState)) }
-            Button(onClick = onReject) { Text("鎷掔粷") }
-            Button(onClick = onIgnore) { Text("绋嶅悗") }
+            Button(onClick = onReject) { Text("拒绝") }
+            Button(onClick = onIgnore) { Text("稍后") }
         }
     }
 }
@@ -1265,7 +1265,7 @@ private fun DesktopGroupCallMiniPrompt(
                     color = Color(0xFF17352F)
                 )
                 Text(
-                    "${session.groupTitle} 路 ${desktopGroupCallMemberSummary(session.participants.map { it.state })}",
+                    "${session.groupTitle} · ${desktopGroupCallMemberSummary(session.participants.map { it.state })}",
                     style = MaterialTheme.typography.caption,
                     color = Color(0xFF49625C),
                     maxLines = 1,
@@ -1310,7 +1310,7 @@ private fun DesktopConversationItem(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = conversation.lastMessagePreview.ifBlank { "鏆傛棤娑堟伅" },
+                text = conversation.lastMessagePreview.ifBlank { "暂无消息" },
                 style = MaterialTheme.typography.body2,
                 color = Color(0xFF6B7270),
                 maxLines = 1,
@@ -1465,14 +1465,14 @@ private fun DesktopAttachmentPreview(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                if (attachment == null) "绛夊緟闄勪欢淇℃伅" else desktopFileSize(attachment.size),
+                if (attachment == null) "等待附件信息" else desktopFileSize(attachment.size),
                 color = mutedColor,
                 style = MaterialTheme.typography.caption
             )
         }
         attachment?.let {
             Button(onClick = { onOpenAttachment(it) }) {
-                Text(if (!it.localPath.isNullOrBlank()) "鎵撳紑" else "涓嬭浇")
+                Text(if (!it.localPath.isNullOrBlank()) "打开" else "下载")
             }
         }
     }
@@ -1569,7 +1569,7 @@ private fun DesktopMediaToolButton(
 }
 
 private fun desktopFileSize(sizeBytes: Long): String {
-    if (sizeBytes <= 0L) return "鏈煡澶у皬"
+    if (sizeBytes <= 0L) return "未知大小"
     val units = listOf("B", "KB", "MB", "GB")
     var size = sizeBytes.toDouble()
     var index = 0
@@ -1669,19 +1669,19 @@ private fun DesktopGroupCallPanel(
     val session = state.session
     Card(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("缇よ棰戦€氳瘽", style = MaterialTheme.typography.h5)
+            Text("群视频通话", style = MaterialTheme.typography.h5)
             Text(desktopCallStatusLabel(state.status))
             if (session == null) {
-                Text("鏆傛棤缇ら€氳瘽")
+                Text("暂无群通话")
                 return@Column
             }
-            Text("${session.groupTitle} 路 ${session.status}")
+            Text("${session.groupTitle} · ${session.status}")
             if (state.inviteVisible) {
                 Text("来自 ${session.initiatorUserId} 的群视频邀请")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onJoin) { Text("鍔犲叆") }
-                    Button(onClick = onReject) { Text("鎷掔粷") }
-                    Button(onClick = onIgnore) { Text("绋嶅悗") }
+                    Button(onClick = onJoin) { Text("加入") }
+                    Button(onClick = onReject) { Text("拒绝") }
+                    Button(onClick = onIgnore) { Text("稍后") }
                 }
             } else {
                 if (state.inCall) {
@@ -1759,11 +1759,11 @@ private fun DesktopGroupCallPanel(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (state.inCall) {
                         Button(onClick = onMinimize) {
-                            Text("鏈€灏忓寲")
+                            Text("最小化")
                         }
                     }
                     Button(onClick = onToggleMic) {
-                        Text(if (state.micEnabled) "闈欓煶" else "鍙栨秷闈欓煶")
+                        Text(if (state.micEnabled) "静音" else "取消静音")
                     }
                     Button(onClick = onToggleCamera) {
                         Text(if (state.cameraEnabled) "关闭摄像头" else "开启摄像头")
@@ -1879,7 +1879,7 @@ private fun CallScreen(
             val localPreview by localPreviewFlow.collectAsState()
             val remotePreview by remotePreviewFlow.collectAsState()
             val videoPlaceholder = when {
-                !state.videoErrorMessage.isNullOrBlank() -> "瑙嗛澶辫触"
+                !state.videoErrorMessage.isNullOrBlank() -> "视频失败"
                 state.videoStarting -> "视频启动中"
                 !state.isRemoteVideoReady -> "对方视频未就绪"
                 else -> "视频通话中"
@@ -1949,24 +1949,24 @@ private fun CallScreen(
                     elevation = 2.dp
                 ) {
                     Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text("SIP 閫氳瘽鎺у埗", style = MaterialTheme.typography.h5, color = Color(0xFF12312B))
+                        Text("SIP 通话控制", style = MaterialTheme.typography.h5, color = Color(0xFF12312B))
                         Text(desktopCallStatusLabel(state.status), color = Color(0xFF4C5A55))
                         OutlinedTextField(
                             value = state.targetNumber,
                             onValueChange = onTargetChanged,
-                            label = { Text("鐩爣 SIP 鐢ㄦ埛") },
+                            label = { Text("目标 SIP 用户") },
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(onClick = onMakeAudioCall, enabled = !state.isInCall) {
                                 Icon(Icons.Default.Phone, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("璇煶閫氳瘽")
+                                Text("语音通话")
                             }
                             Button(onClick = onMakeVideoCall, enabled = !state.isInCall) {
                                 Icon(Icons.Default.Videocam, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("瑙嗛閫氳瘽")
+                                Text("视频通话")
                             }
                         }
                         if (state.isInCall) {
@@ -1990,27 +1990,27 @@ private fun CallScreen(
                                         style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold)
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(onClick = onAnswer) { Text("鎺ュ惉") }
-                                        Button(onClick = onReject) { Text("鎷掔粷") }
+                                        Button(onClick = onAnswer) { Text("接听") }
+                                        Button(onClick = onReject) { Text("拒绝") }
                                     }
                                 }
                             }
                         }
                         Text(
-                            "褰撳墠鐘舵€侊細${desktopCallStateLabel(state.callState)}",
+                            "当前状态：${desktopCallStateLabel(state.callState)}",
                             color = Color(0xFF6B7270),
                             style = MaterialTheme.typography.caption
                         )
                         Text(
                             text = if (state.videoEnabled) {
                                 when {
-                                    !state.videoErrorMessage.isNullOrBlank() -> "瑙嗛澶辫触锛?{state.videoErrorMessage}"
+                                    !state.videoErrorMessage.isNullOrBlank() -> "视频失败：${state.videoErrorMessage}"
                                     state.videoStarting -> "视频启动中"
                                     state.videoReady -> "视频通话中"
                                     else -> "已协商视频"
                                 }
                             } else {
-                                "褰撳墠鏄闊抽€氳瘽妯″紡"
+                                "当前是语音通话模式"
                             },
                             color = Color(0xFF6B7270),
                             style = MaterialTheme.typography.caption
@@ -2039,7 +2039,7 @@ private fun DesktopCallControls(
     ) {
         DesktopCallControlIcon(
             icon = if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
-            label = if (isMuted) "鍙栨秷闈欓煶" else "闈欓煶",
+            label = if (isMuted) "取消静音" else "静音",
             active = isMuted,
             enabled = isInCall,
             onClick = onToggleMute
@@ -2052,7 +2052,7 @@ private fun DesktopCallControls(
                 .clickable(enabled = isInCall, onClick = onHangup),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Default.CallEnd, contentDescription = "鎸傛柇", tint = Color.White)
+            Icon(Icons.Default.CallEnd, contentDescription = "挂断", tint = Color.White)
         }
     }
 }
