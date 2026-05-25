@@ -275,7 +275,7 @@ fun ChatScreenRoute(
             draftText = uiState.draftText,
             isSending = uiState.isSending,
             audioRecording = audioRecorder.isRecording(),
-            mediaEnabled = !isGroupChat,
+            mediaEnabled = true,
             onDraftChanged = viewModel::onDraftChanged,
             onSendText = viewModel::sendText,
             onPickFile = { documentPicker.launch(arrayOf("*/*")) },
