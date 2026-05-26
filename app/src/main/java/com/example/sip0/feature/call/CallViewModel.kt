@@ -32,6 +32,7 @@ data class CallUiState(
     val username: String = "100",
     val password: String = "100",
     val serverIp: String = "10.29.92.2",
+    val messagingServerHost: String = "",
     val status: String = "Not logged in",
     val loggedIn: Boolean = false,
     val targetNumber: String = "101",
@@ -194,6 +195,10 @@ class CallViewModel internal constructor(
         _uiState.value = _uiState.value.copy(serverIp = value)
     }
 
+    fun onMessagingServerHostChanged(value: String) {
+        _uiState.value = _uiState.value.copy(messagingServerHost = value)
+    }
+
     fun onTargetChanged(value: String) {
         _uiState.value = _uiState.value.copy(targetNumber = value)
     }
@@ -230,7 +235,7 @@ class CallViewModel internal constructor(
                         messagingSessionPort.establishSession(
                             sipUserId = state.username,
                             password = state.password,
-                            serverHost = state.serverIp
+                            serverHost = state.messagingHostOrSipServer()
                         )
                     }.onSuccess {
                         _uiState.value = _uiState.value.copy(status = "Logged in")
@@ -267,7 +272,7 @@ class CallViewModel internal constructor(
                 messagingSessionPort.establishSession(
                     sipUserId = state.username,
                     password = state.password,
-                    serverHost = state.serverIp
+                    serverHost = state.messagingHostOrSipServer()
                 )
             }.onSuccess {
                 _uiState.value = _uiState.value.copy(status = "Logged in")
@@ -731,4 +736,8 @@ class CallViewModel internal constructor(
             null
         }
     }
+}
+
+internal fun CallUiState.messagingHostOrSipServer(): String {
+    return messagingServerHost.ifBlank { serverIp }
 }
