@@ -7,14 +7,26 @@ object ServerEndpointResolver {
     private const val DEFAULT_MESSAGE_PORT = 8081
 
     fun httpBaseUrl(host: String): HttpUrl {
-        return "http://${normalizeHost(host)}:$DEFAULT_MESSAGE_PORT/".toHttpUrl()
+        val normalized = normalizeHost(host)
+        return if (normalized.contains(':')) {
+            "http://$normalized/".toHttpUrl()
+        } else {
+            "http://$normalized:$DEFAULT_MESSAGE_PORT/".toHttpUrl()
+        }
     }
 
     fun defaultWebSocketUrl(host: String): String {
-        return "ws://${normalizeHost(host)}:$DEFAULT_MESSAGE_PORT/ws"
+        val http = httpBaseUrl(host)
+        return "ws://${http.host}:${http.port}/ws"
     }
 
     private fun normalizeHost(host: String): String {
-        return host.ifBlank { "10.29.92.2" }.trim()
+        val trimmed = host.trim()
+        return trimmed.removePrefix("http://")
+            .removePrefix("https://")
+            .removePrefix("ws://")
+            .removePrefix("wss://")
+            .trimEnd('/')
+            .ifBlank { "127.0.0.1" }
     }
 }

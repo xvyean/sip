@@ -1,0 +1,285 @@
+package com.example.sip0.desktop
+
+import java.awt.BorderLayout
+import java.awt.Color
+import java.awt.Font
+import java.awt.Graphics
+import java.awt.Graphics2D
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
+import javax.swing.JPanel
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+internal data class DesktopLocalPreviewBounds(
+    val width: Int,
+    val height: Int,
+    val startPadding: Int,
+    val bottomPadding: Int
+)
+
+internal class DesktopCallVideoImagePanel(
+    remoteImage: BufferedImage?,
+    localImage: BufferedImage?,
+    localPreviewBounds: DesktopLocalPreviewBounds,
+    placeholder: String
+) : JPanel(BorderLayout()) {
+    private var remoteImage: BufferedImage? = remoteImage
+    private var localImage: BufferedImage? = localImage
+    private var localPreviewBounds: DesktopLocalPreviewBounds = localPreviewBounds
+    private var placeholder: String = placeholder
+
+    init {
+        background = Color.BLACK
+        isOpaque = true
+        isDoubleBuffered = true
+    }
+
+    fun updateImages(
+        remoteImage: BufferedImage?,
+        localImage: BufferedImage?,
+        localPreviewBounds: DesktopLocalPreviewBounds,
+        placeholder: String
+    ): Boolean {
+        if (
+            this.remoteImage === remoteImage &&
+            this.localImage === localImage &&
+            this.localPreviewBounds == localPreviewBounds &&
+            this.placeholder == placeholder
+        ) {
+            return false
+        }
+        this.remoteImage = remoteImage
+        this.localImage = localImage
+        this.localPreviewBounds = localPreviewBounds
+        this.placeholder = placeholder
+        return true
+    }
+
+    override fun paintComponent(graphics: Graphics) {
+        val g2 = graphics as? Graphics2D
+        g2?.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+        graphics.color = background
+        graphics.fillRect(0, 0, width, height)
+
+        val remote = remoteImage
+        if (remote == null) {
+            drawPlaceholder(graphics)
+        } else {
+            graphics.drawImageContained(remote, 0, 0, width, height)
+        }
+
+        drawLocalPreview(graphics)
+    }
+
+    private fun drawPlaceholder(graphics: Graphics) {
+        if (placeholder.isBlank() || width <= 0 || height <= 0) {
+            return
+        }
+        graphics.color = Color.WHITE
+        graphics.font = graphics.font.deriveFont(Font.PLAIN, 18f)
+        val metrics = graphics.fontMetrics
+        val x = (width - metrics.stringWidth(placeholder)) / 2
+        val y = (height - metrics.height) / 2 + metrics.ascent
+        graphics.drawString(placeholder, x.coerceAtLeast(0), y.coerceAtLeast(metrics.ascent))
+    }
+
+    private fun drawLocalPreview(graphics: Graphics) {
+        if (width <= 0 || height <= 0) {
+            return
+        }
+        val previewWidth = localPreviewBounds.width.coerceIn(1, width)
+        val previewHeight = localPreviewBounds.height.coerceIn(1, height)
+        val x = localPreviewBounds.startPadding.coerceIn(0, (width - previewWidth).coerceAtLeast(0))
+        val y = (height - localPreviewBounds.bottomPadding - previewHeight)
+            .coerceIn(0, (height - previewHeight).coerceAtLeast(0))
+
+        graphics.color = Color.BLACK
+        graphics.fillRect(x, y, previewWidth, previewHeight)
+        localImage?.let { image ->
+            graphics.drawImageContained(image, x, y, previewWidth, previewHeight)
+        }
+        graphics.color = Color(0xFFEFEFEF.toInt())
+        graphics.drawRect(x, y, previewWidth - 1, previewHeight - 1)
+    }
+}
+
+internal class DesktopGroupVideoGridPanel(
+    remoteImages: Map<String, BufferedImage?>,
+    remotePlaceholders: Map<String, String> = emptyMap(),
+    localImage: BufferedImage?,
+    localPreviewBounds: DesktopLocalPreviewBounds,
+    placeholder: String
+) : JPanel(BorderLayout()) {
+    private var remoteImages: Map<String, BufferedImage?> = remoteImages.toMap()
+    private var remotePlaceholders: Map<String, String> = remotePlaceholders.toMap()
+    private var localImage: BufferedImage? = localImage
+    private var localPreviewBounds: DesktopLocalPreviewBounds = localPreviewBounds
+    private var placeholder: String = placeholder
+
+    init {
+        background = Color.BLACK
+        isOpaque = true
+        isDoubleBuffered = true
+    }
+
+    fun updateImages(
+        remoteImages: Map<String, BufferedImage?>,
+        remotePlaceholders: Map<String, String> = emptyMap(),
+        localImage: BufferedImage?,
+        localPreviewBounds: DesktopLocalPreviewBounds,
+        placeholder: String
+    ): Boolean {
+        if (
+            this.remoteImages == remoteImages &&
+            this.remotePlaceholders == remotePlaceholders &&
+            this.localImage === localImage &&
+            this.localPreviewBounds == localPreviewBounds &&
+            this.placeholder == placeholder
+        ) {
+            return false
+        }
+        this.remoteImages = remoteImages.toMap()
+        this.remotePlaceholders = remotePlaceholders.toMap()
+        this.localImage = localImage
+        this.localPreviewBounds = localPreviewBounds
+        this.placeholder = placeholder
+        return true
+    }
+
+    override fun paintComponent(graphics: Graphics) {
+        val g2 = graphics as? Graphics2D
+        g2?.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+        graphics.color = background
+        graphics.fillRect(0, 0, width, height)
+        if (width <= 0 || height <= 0) return
+
+        val entries = remoteImages.entries.toList()
+        if (entries.isEmpty()) {
+            drawPlaceholder(graphics, 0, 0, width, height)
+            drawLocalPreview(graphics)
+            return
+        }
+
+        val columns = when {
+            entries.size <= 1 -> 1
+            entries.size <= 4 -> 2
+            else -> 3
+        }
+        val rows = ((entries.size + columns - 1) / columns).coerceAtLeast(1)
+        val cellWidth = (width / columns).coerceAtLeast(1)
+        val cellHeight = (height / rows).coerceAtLeast(1)
+
+        entries.forEachIndexed { index, entry ->
+            val column = index % columns
+            val row = index / columns
+            val x = column * cellWidth
+            val y = row * cellHeight
+            val w = if (column == columns - 1) width - x else cellWidth
+            val h = if (row == rows - 1) height - y else cellHeight
+            val image = entry.value
+            if (image == null) {
+                drawPlaceholder(graphics, x, y, w, h, remotePlaceholders[entry.key] ?: placeholder)
+            } else {
+                graphics.drawImageContained(image, x, y, w, h)
+            }
+            graphics.color = Color(0xFF2A2E2C.toInt())
+            graphics.drawRect(x, y, w - 1, h - 1)
+        }
+
+        drawLocalPreview(graphics)
+    }
+
+    private fun drawPlaceholder(graphics: Graphics, x: Int, y: Int, w: Int, h: Int, text: String = placeholder) {
+        if (text.isBlank() || w <= 0 || h <= 0) return
+        graphics.color = Color.WHITE
+        graphics.font = graphics.font.deriveFont(Font.PLAIN, 16f)
+        val metrics = graphics.fontMetrics
+        val textX = x + (w - metrics.stringWidth(text)) / 2
+        val textY = y + (h - metrics.height) / 2 + metrics.ascent
+        graphics.drawString(text, textX.coerceAtLeast(x), textY.coerceAtLeast(y + metrics.ascent))
+    }
+
+    private fun drawLocalPreview(graphics: Graphics) {
+        val previewWidth = localPreviewBounds.width.coerceIn(1, width)
+        val previewHeight = localPreviewBounds.height.coerceIn(1, height)
+        val x = localPreviewBounds.startPadding.coerceIn(0, (width - previewWidth).coerceAtLeast(0))
+        val y = (height - localPreviewBounds.bottomPadding - previewHeight)
+            .coerceIn(0, (height - previewHeight).coerceAtLeast(0))
+
+        graphics.color = Color.BLACK
+        graphics.fillRect(x, y, previewWidth, previewHeight)
+        localImage?.let { image ->
+            graphics.drawImageContained(image, x, y, previewWidth, previewHeight)
+        }
+        graphics.color = Color(0xFFEFEFEF.toInt())
+        graphics.drawRect(x, y, previewWidth - 1, previewHeight - 1)
+    }
+}
+
+internal class DesktopVideoImagePanel(
+    initialImage: BufferedImage?
+) : JPanel(BorderLayout()) {
+    private var currentImage: BufferedImage? = initialImage
+
+    fun updateImage(image: BufferedImage?): Boolean {
+        currentImage = image
+        return true
+    }
+
+    override fun paintComponent(graphics: Graphics) {
+        super.paintComponent(graphics)
+        currentImage?.let { image ->
+            graphics.drawImageContained(image, 0, 0, width, height)
+        }
+    }
+}
+
+internal class DesktopPreviewImagePanel(
+    initialImage: BufferedImage?
+) : JPanel(BorderLayout()) {
+    private var currentImage: BufferedImage? = initialImage
+
+    init {
+        background = Color.BLACK
+        isOpaque = true
+        isDoubleBuffered = true
+    }
+
+    fun updateImage(image: BufferedImage?): Boolean {
+        if (currentImage === image) {
+            return false
+        }
+        currentImage = image
+        return true
+    }
+
+    override fun paintComponent(graphics: Graphics) {
+        val image = currentImage
+        if (image == null || width <= 0 || height <= 0) {
+            graphics.color = background
+            graphics.fillRect(0, 0, width, height)
+            return
+        }
+        graphics.drawImageContained(image, 0, 0, width, height)
+    }
+}
+
+private fun Graphics.drawImageContained(
+    image: BufferedImage,
+    x: Int,
+    y: Int,
+    width: Int,
+    height: Int
+) {
+    if (width <= 0 || height <= 0 || image.width <= 0 || image.height <= 0) return
+    val scale = min(
+        width.toDouble() / image.width.toDouble(),
+        height.toDouble() / image.height.toDouble()
+    )
+    val drawWidth = (image.width * scale).roundToInt().coerceIn(1, width)
+    val drawHeight = (image.height * scale).roundToInt().coerceIn(1, height)
+    val drawX = x + (width - drawWidth) / 2
+    val drawY = y + (height - drawHeight) / 2
+    drawImage(image, drawX, drawY, drawWidth, drawHeight, null)
+}

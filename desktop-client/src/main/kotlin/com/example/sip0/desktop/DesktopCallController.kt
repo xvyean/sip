@@ -47,19 +47,16 @@ data class DesktopCallState(
 internal var desktopLocalIpv4Resolver: (String, Int) -> String? = ::resolveDesktopLocalIpv4
 
 internal fun resolveDesktopLocalIpv4(serverIp: String, serverPort: Int): String? {
-    val routedCandidates = buildList {
+    val routedAddress = buildList {
         if (!isLoopbackHost(serverIp)) {
             add(serverIp to serverPort)
         }
         add("8.8.8.8" to 53)
     }
-
-    routedCandidates.forEach { (host, port) ->
-        resolveRoutedIpv4(host, port)?.let { return it }
-    }
+        .firstNotNullOfOrNull { (host, port) -> resolveRoutedIpv4(host, port) }
 
     val interfaces = Collections.list(NetworkInterface.getNetworkInterfaces())
-    return interfaces
+    val candidates = interfaces
         .filter { !it.isLoopback && it.isUp }
         .flatMap { nif ->
             Collections.list(nif.inetAddresses)
@@ -67,10 +64,17 @@ internal fun resolveDesktopLocalIpv4(serverIp: String, serverPort: Int): String?
                 .filter { !it.isLoopbackAddress && !it.isAnyLocalAddress }
                 .map { addr -> scoreDesktopAddress(nif.displayName.orEmpty(), addr.hostAddress ?: "") to addr }
         }
+    val routedCandidate = candidates.firstOrNull { it.second.hostAddress == routedAddress }
+    if (routedCandidate != null && routedCandidate.first >= 50) {
+        return routedCandidate.second.hostAddress
+    }
+
+    val bestInterfaceAddress = candidates
         .sortedByDescending { it.first }
-        .firstOrNull()
+        .firstOrNull { it.first >= 50 }
         ?.second
         ?.hostAddress
+    return bestInterfaceAddress ?: routedAddress
 }
 
 private fun resolveRoutedIpv4(remoteHost: String, remotePort: Int): String? {
@@ -101,13 +105,19 @@ private fun scoreDesktopAddress(interfaceName: String, hostAddress: String): Int
     if (hostAddress.startsWith("10.") || hostAddress.startsWith("172.") || hostAddress.startsWith("192.168.")) {
         score += 50
     }
-    if ("virtual" !in normalizedName) score += 20
-    if ("vmware" !in normalizedName) score += 20
-    if ("hyper-v" !in normalizedName) score += 15
-    if ("docker" !in normalizedName) score += 15
-    if ("vethernet" !in normalizedName) score += 15
-    if ("tailscale" !in normalizedName) score += 10
-    if ("wsl" !in normalizedName) score += 10
+    if ("wi-fi" in normalizedName || "wifi" in normalizedName || "wireless" in normalizedName || "wlan" in normalizedName) {
+        score += 35
+    }
+    if ("ethernet" in normalizedName || "realtek" in normalizedName || "intel" in normalizedName) {
+        score += 25
+    }
+    if ("virtual" in normalizedName) score -= 80
+    if ("vmware" in normalizedName) score -= 80
+    if ("hyper-v" in normalizedName) score -= 80
+    if ("docker" in normalizedName) score -= 80
+    if ("vethernet" in normalizedName) score -= 80
+    if ("wsl" in normalizedName) score -= 80
+    if ("tailscale" in normalizedName) score -= 20
     return score
 }
 
@@ -232,12 +242,20 @@ class DesktopRealtimeMediaPort : DesktopCallMediaPort {
     ): Int {
         baseRtpPort = rtpPort
         this.enableVideo = enableVideo
+        println(
+            "DesktopRealtimeMediaPort: prepareCall callId=$callId remote=$remoteUser " +
+                "audio=$rtpPort video=${if (enableVideo) rtpPort + 2 else 0} enableVideo=$enableVideo"
+        )
         return rtpPort
     }
 
     override fun startAudioMedia(remoteSdp: SdpInfo) {
         stopAudioMedia()
         val codec = remoteSdp.preferredCodec() ?: SdpInfo.CodecInfo(0, "PCMU", 8000)
+        println(
+            "DesktopRealtimeMediaPort: starting audio local=$baseRtpPort " +
+                "remote=${remoteSdp.ip}:${remoteSdp.audioPort} payload=${codec.payloadType}/${codec.name}"
+        )
         val rtp = RtpSession(baseRtpPort, codec.payloadType)
         val audio = DesktopAudioEngine()
         audio.captureCallback = object : DesktopAudioEngine.CaptureCallback {
@@ -260,15 +278,21 @@ class DesktopRealtimeMediaPort : DesktopCallMediaPort {
         if (!enableVideo || !remoteSdp.hasVideo()) {
             throw IllegalStateException("Remote SDP has no video")
         }
+        println(
+            "DesktopRealtimeMediaPort: starting video local=${baseRtpPort + 2} " +
+                "remote=${remoteSdp.ip}:${remoteSdp.videoPort}"
+        )
         videoEngine.start(baseRtpPort + 2, remoteSdp.ip, remoteSdp.videoPort)
     }
 
     override fun stopMedia() {
+        println("DesktopRealtimeMediaPort: stopping media")
         stopAudioMedia()
         stopVideoMedia()
     }
 
     override fun stopVideoMedia() {
+        println("DesktopRealtimeMediaPort: stopping video")
         videoEngine.stop()
     }
 
@@ -450,10 +474,12 @@ class DesktopCallController(
     private fun makeCall(enableVideo: Boolean) {
         val snapshot = _state.value
         if (!snapshot.loggedIn) {
+            logInfo("makeCall blocked: not logged in enableVideo=$enableVideo")
             _state.value = snapshot.copy(status = "Please log in first")
             return
         }
         if (localIp.isBlank()) {
+            logInfo("makeCall blocked: missing local IPv4 enableVideo=$enableVideo")
             _state.value = snapshot.copy(status = "Missing local IPv4")
             return
         }
@@ -475,6 +501,10 @@ class DesktopCallController(
             )
         }
         logDesktopSdpSummary("Local INVITE", localSdp)
+        logInfo(
+            "Starting ${if (enableVideo) "video" else "audio"} call " +
+                "target=${snapshot.targetNumber} local=$localIp audio=$rtpPort video=${if (enableVideo) rtpPort + 2 else 0}"
+        )
 
         currentCallTypeVideo = enableVideo
         if (enableVideo) {
@@ -500,7 +530,9 @@ class DesktopCallController(
         scope.launch(Dispatchers.IO) {
             runCatching {
                 activeCallId = signalingPort.invite(snapshot.targetNumber, localSdp)
+                logInfo("INVITE sent callId=${activeCallId ?: "unknown"} target=${snapshot.targetNumber}")
             }.onFailure {
+                logInfo("INVITE failed target=${snapshot.targetNumber} reason=${it.message}")
                 monitorCallId?.let { callId ->
                     messageMonitor?.recordVideoCallEnded(
                         callId = callId,
@@ -534,6 +566,10 @@ class DesktopCallController(
             )
         }
         logDesktopSdpSummary("Local 200 OK", localSdp)
+        logInfo(
+            "Answering ${if (enableVideo) "video" else "audio"} call callId=$callId " +
+                "remote=${_state.value.incomingCaller} local=$localIp audio=$rtpPort video=${if (enableVideo) rtpPort + 2 else 0}"
+        )
         currentCallTypeVideo = enableVideo
         activeCallId = callId
         if (enableVideo) {
@@ -619,9 +655,11 @@ class DesktopCallController(
     }
 
     private fun startVideoMedia(remoteSdp: SdpInfo) {
+        logInfo("Starting negotiated video media remote=${remoteSdp.ip}:${remoteSdp.videoPort}")
         runCatching {
             mediaPort.startVideoMedia(remoteSdp)
         }.onFailure {
+            logInfo("Video media start failed: ${it.message}")
             cancelRemoteVideoTimeout()
             _state.value = _state.value.copy(
                 status = "Video failed",
@@ -639,6 +677,7 @@ class DesktopCallController(
             return
         }
 
+        logInfo("Video event $event")
         when (event) {
             VideoSessionEvent.Starting -> {
                 startRemoteVideoTimeout()
@@ -676,6 +715,7 @@ class DesktopCallController(
 
             is VideoSessionEvent.Failed -> {
                 cancelRemoteVideoTimeout()
+                logInfo("Video failed ${formatVideoError(event)}")
                 monitorCallId?.let {
                     messageMonitor?.recordVideoCallEnded(
                         callId = it,
@@ -740,6 +780,7 @@ class DesktopCallController(
     }
 
     private fun resetCall(status: String) {
+        logInfo("Reset call status=$status activeCallId=${activeCallId ?: "none"} video=$currentCallTypeVideo")
         cancelRemoteVideoTimeout()
         if (currentCallTypeVideo) {
             monitorCallId?.let {
@@ -765,6 +806,10 @@ class DesktopCallController(
             isRemoteVideoReady = false,
             status = status
         )
+    }
+
+    private fun logInfo(message: String) {
+        println("DesktopCallController: $message")
     }
 
 }

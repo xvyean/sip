@@ -1,0 +1,239 @@
+package com.example.sip0.media
+
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.util.Log
+import android.view.Surface
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+class VideoEncoder {
+
+    companion object {
+        private const val TAG = "VideoEncoder"
+        const val MIME_TYPE = "video/avc"
+        const val WIDTH = 360
+        const val HEIGHT = 480
+        const val FPS = 15
+        const val BIT_RATE = 600_000
+        const val I_FRAME_INTERVAL = 1
+        const val BITRATE_MODE = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
+    }
+
+    interface EncoderCallback {
+        fun onEncodedNal(nalData: ByteArray, isKeyFrame: Boolean, presentationTimeUs: Long)
+    }
+
+    var callback: EncoderCallback? = null
+
+    private var mediaCodec: MediaCodec? = null
+    private var inputSurface: Surface? = null
+    private val running = AtomicBoolean(false)
+    private var drainThread: Thread? = null
+    private var codecConfigNals: List<ByteArray> = emptyList()
+    private val invalidNalLogged = AtomicBoolean(false)
+
+    fun start(): Surface {
+        val format = MediaFormat.createVideoFormat(MIME_TYPE, WIDTH, HEIGHT).apply {
+            setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
+            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+            setInteger(
+                MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+            )
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_INTERVAL)
+            setInteger(MediaFormat.KEY_BITRATE_MODE, BITRATE_MODE)
+            setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
+            setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
+        }
+
+        val codec = MediaCodec.createEncoderByType(MIME_TYPE)
+        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+
+        val surface = codec.createInputSurface()
+        inputSurface = surface
+        mediaCodec = codec
+        codecConfigNals = emptyList()
+        invalidNalLogged.set(false)
+
+        codec.start()
+        running.set(true)
+
+        drainThread = thread(name = "video-enc-drain", isDaemon = true) {
+            drainEncoder()
+        }
+
+        Log.i(TAG, "VideoEncoder started: ${WIDTH}x${HEIGHT} @ ${FPS}fps, ${BIT_RATE / 1000}kbps")
+        return surface
+    }
+
+    fun stop() {
+        running.set(false)
+        try {
+            mediaCodec?.signalEndOfInputStream()
+        } catch (_: Exception) {
+        }
+        drainThread?.join(2000)
+        try {
+            mediaCodec?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            mediaCodec?.release()
+        } catch (_: Exception) {
+        }
+        try {
+            inputSurface?.release()
+        } catch (_: Exception) {
+        }
+        mediaCodec = null
+        inputSurface = null
+        drainThread = null
+        codecConfigNals = emptyList()
+        invalidNalLogged.set(false)
+        Log.i(TAG, "VideoEncoder stopped")
+    }
+
+    fun getInputSurface(): Surface? = inputSurface
+
+    fun requestKeyFrame() {
+        try {
+            val params = android.os.Bundle()
+            params.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+            mediaCodec?.setParameters(params)
+            Log.d(TAG, "Requested IDR frame")
+        } catch (e: Exception) {
+            Log.w(TAG, "requestKeyFrame failed: ${e.message}")
+        }
+    }
+
+    private fun drainEncoder() {
+        val codec = mediaCodec ?: return
+        val bufferInfo = MediaCodec.BufferInfo()
+
+        while (running.get()) {
+            val idx = codec.dequeueOutputBuffer(bufferInfo, 10_000)
+            when {
+                idx == MediaCodec.INFO_TRY_AGAIN_LATER -> continue
+
+                idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    val newFormat = codec.outputFormat
+                    Log.i(TAG, "Encoder output format changed: $newFormat")
+                    codecConfigNals = extractCodecConfigNals(newFormat)
+                    if (codecConfigNals.isNotEmpty()) {
+                        Log.i(TAG, "Extracted ${codecConfigNals.size} codec config NALs")
+                    }
+                }
+
+                idx >= 0 -> {
+                    val outputBuffer = codec.getOutputBuffer(idx)
+                    if (outputBuffer == null) {
+                        codec.releaseOutputBuffer(idx, false)
+                        continue
+                    }
+
+                    if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
+                        val configData = outputBuffer.copyRange(bufferInfo.offset, bufferInfo.size)
+                        codecConfigNals = canonicalizeCodecConfigNals(
+                            H264NalUnitExtractor.extract(configData)
+                        )
+                        codecConfigNals.forEach { nal ->
+                            callback?.onEncodedNal(nal, isKeyFrame = true, bufferInfo.presentationTimeUs)
+                        }
+                        codec.releaseOutputBuffer(idx, false)
+                        continue
+                    }
+
+                    if (bufferInfo.size > 0) {
+                        val data = outputBuffer.copyRange(bufferInfo.offset, bufferInfo.size)
+                        val isKey = bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+
+                        // Some encoders only expose SPS/PPS in outputFormat, so prepend them to key frames.
+                        if (isKey && codecConfigNals.isNotEmpty()) {
+                            codecConfigNals.forEach { nal ->
+                                callback?.onEncodedNal(nal, isKeyFrame = true, bufferInfo.presentationTimeUs)
+                            }
+                        }
+
+                        emitNalUnits(data, isKey, bufferInfo.presentationTimeUs, source = "frame")
+                    }
+
+                    codec.releaseOutputBuffer(idx, false)
+
+                    if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                        Log.i(TAG, "Encoder EOS")
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    private fun extractCodecConfigNals(format: MediaFormat): List<ByteArray> {
+        val result = mutableListOf<ByteArray>()
+        listOf("csd-0", "csd-1").forEach { key ->
+            val buffer = format.getByteBuffer(key) ?: return@forEach
+            val bytes = buffer.toByteArray()
+            if (bytes.isNotEmpty()) {
+                result += H264NalUnitExtractor.extract(bytes)
+            }
+        }
+        return canonicalizeCodecConfigNals(result)
+    }
+
+    private fun canonicalizeCodecConfigNals(nals: List<ByteArray>): List<ByteArray> {
+        if (nals.isEmpty()) return emptyList()
+        val sps = nals.filter { it.nalType() == 7 }
+        val pps = nals.filter { it.nalType() == 8 }
+        val others = nals.filterNot { it.nalType() == 7 || it.nalType() == 8 }
+        return sps + pps + others
+    }
+
+    private fun emitNalUnits(
+        data: ByteArray,
+        isKeyFrame: Boolean,
+        presentationTimeUs: Long,
+        source: String
+    ) {
+        val nalUnits = H264NalUnitExtractor.extract(data)
+        if (nalUnits.isEmpty() && invalidNalLogged.compareAndSet(false, true)) {
+            Log.w(
+                TAG,
+                "No valid H264 NAL units extracted from $source buffer size=${data.size} firstBytes=${data.firstBytesHex()}"
+            )
+        }
+        nalUnits.forEach { nal ->
+            callback?.onEncodedNal(nal, isKeyFrame, presentationTimeUs)
+        }
+    }
+
+    private fun ByteBuffer.toByteArray(): ByteArray {
+        val dup = duplicate()
+        dup.position(0)
+        val bytes = ByteArray(dup.remaining())
+        dup.get(bytes)
+        return bytes
+    }
+
+    private fun ByteBuffer.copyRange(offset: Int, size: Int): ByteArray {
+        val dup = duplicate()
+        dup.position(offset)
+        dup.limit(offset + size)
+        val bytes = ByteArray(size)
+        dup.get(bytes)
+        return bytes
+    }
+
+    private fun ByteArray.firstBytesHex(limit: Int = 8): String {
+        return take(limit).joinToString(" ") { byte ->
+            "%02x".format(byte.toInt() and 0xFF)
+        }
+    }
+
+    private fun ByteArray.nalType(): Int {
+        if (isEmpty()) return 0
+        return this[0].toInt() and 0x1F
+    }
+}
