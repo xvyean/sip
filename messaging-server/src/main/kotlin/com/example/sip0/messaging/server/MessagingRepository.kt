@@ -1108,7 +1108,10 @@ class MessagingRepository(
         mimeType: String,
         size: Long,
         storedPath: Path,
-        publicBaseUrl: String
+        publicBaseUrl: String,
+        durationMs: Long? = null,
+        width: Int? = null,
+        height: Int? = null
     ): AttachmentDto = db {
         val fileId = storedPath.fileName.toString().substringBefore('_')
         val now = System.currentTimeMillis()
@@ -1122,9 +1125,9 @@ class MessagingRepository(
             it[filePath] = storedPath.toString()
             it[AttachmentsTable.publicUrl] = publicUrl
             it[thumbnailUrl] = null
-            it[durationMs] = null
-            it[width] = null
-            it[height] = null
+            it[AttachmentsTable.durationMs] = durationMs
+            it[AttachmentsTable.width] = width
+            it[AttachmentsTable.height] = height
             it[createdAt] = now
         }
         attachmentRow(fileId).toAttachmentDto()

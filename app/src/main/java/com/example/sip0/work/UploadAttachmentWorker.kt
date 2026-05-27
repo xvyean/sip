@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 
 class UploadAttachmentWorker(
@@ -70,7 +71,12 @@ class UploadAttachmentWorker(
                 attachment.fileName,
                 requestBody
             )
-            val uploaded = container.fileApi.uploadFile(part)
+            val uploaded = container.fileApi.uploadFile(
+                filePart = part,
+                durationMs = attachment.durationMs?.toString()?.toRequestBody(MultipartBody.FORM),
+                width = attachment.width?.toString()?.toRequestBody(MultipartBody.FORM),
+                height = attachment.height?.toString()?.toRequestBody(MultipartBody.FORM)
+            )
             container.chatDatabase.attachmentDao().updateTransferState(
                 ownerUserId = ownerUserId,
                 attachmentId = attachmentId,

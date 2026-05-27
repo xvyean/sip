@@ -153,6 +153,7 @@ class MessagingServerIntegrationTest {
         val upload = client.submitFormWithBinaryData(
             url = "/v1/files",
             formData = formData {
+                append("durationMs", "12345")
                 append(
                     key = "file",
                     value = originalBytes,
@@ -167,6 +168,7 @@ class MessagingServerIntegrationTest {
         }
         assertEquals(HttpStatusCode.OK, upload.status)
         val attachment = json.decodeFromString(AttachmentDto.serializer(), upload.bodyAsText())
+        assertEquals(12345L, attachment.durationMs)
 
         val fileMessage = postJson<MessageDto, SendFileMessageRequest>(
             token = user100.accessToken,
@@ -180,6 +182,7 @@ class MessagingServerIntegrationTest {
             )
         )
         assertEquals(attachment.fileId, fileMessage.attachment?.fileId)
+        assertEquals(12345L, fileMessage.attachment?.durationMs)
 
         val download = client.get("/v1/files/content/${attachment.fileId}") {
             header(HttpHeaders.Authorization, "Bearer ${user101.accessToken}")

@@ -2,6 +2,8 @@
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,6 +81,7 @@ import com.example.sip0.messaging.contract.selectedGroupCallInviteUserIds
 import com.example.sip0.messaging.contract.setAllGroupCallInviteCandidatesSelected
 import com.example.sip0.messaging.contract.toggleGroupCallInviteCandidate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
@@ -185,6 +189,7 @@ private fun DesktopRoot(
     recorder: DesktopAudioMessageRecorder
 ) {
     val scope = rememberCoroutineScope()
+    val voicePlayer = remember { DesktopVoicePlayer() }
     val callState by container.callController.state.collectAsState()
     val messagingStatus by container.messagingService.status.collectAsState()
     val friends by container.messagingService.friends.collectAsState()
@@ -197,6 +202,10 @@ private fun DesktopRoot(
     var selectedTab by remember { mutableStateOf(DesktopTab.CHATS) }
     var selectedConversation by remember { mutableStateOf<DesktopConversation?>(null) }
     var draftText by remember { mutableStateOf("") }
+    var voiceRecordingStartedAt by remember { mutableStateOf<Long?>(null) }
+    var voiceRecordingElapsedMs by remember { mutableStateOf(0L) }
+    var voiceCancelArmed by remember { mutableStateOf(false) }
+    var playingVoiceId by remember { mutableStateOf<String?>(null) }
     var addFriendId by remember { mutableStateOf("") }
     var addFriendMessage by remember { mutableStateOf("") }
     var groupCallReturnTab by remember { mutableStateOf(DesktopTab.CHATS) }
@@ -208,6 +217,25 @@ private fun DesktopRoot(
     LaunchedEffect(selectedConversation?.conversationId) {
         selectedConversation?.conversationId?.let { conversationId ->
             container.messagingService.selectConversation(conversationId)
+        }
+    }
+
+    LaunchedEffect(voiceRecordingStartedAt) {
+        val startedAt = voiceRecordingStartedAt ?: return@LaunchedEffect
+        while (recorder.isRecording()) {
+            voiceRecordingElapsedMs = System.currentTimeMillis() - startedAt
+            if (voiceRecordingElapsedMs >= DESKTOP_VOICE_MAX_DURATION_MS) {
+                val conversation = selectedConversation
+                val result = recorder.stop()
+                voiceRecordingStartedAt = null
+                voiceRecordingElapsedMs = 0L
+                voiceCancelArmed = false
+                if (conversation != null && result != null) {
+                    sendDesktopVoice(container, scope, conversation, result)
+                }
+                break
+            }
+            delay(120)
         }
     }
 
@@ -375,33 +403,57 @@ private fun DesktopRoot(
                         }
                     }
                 },
-                onToggleAudioRecord = {
-                    val conversation = selectedConversation ?: return@ChatsScreen
-                    if (recorder.isRecording()) {
-                        val audioFile = recorder.stop() ?: return@ChatsScreen
-                        scope.launch {
-                            if (conversation.conversationId.startsWith("group:")) {
-                                container.messagingService.sendGroupAttachment(
-                                    groupId = conversation.conversationId.removePrefix("group:"),
-                                    conversationId = conversation.conversationId,
-                                    type = "AUDIO",
-                                    file = audioFile,
-                                    mimeType = "audio/wav"
-                                )
-                            } else {
-                                container.messagingService.sendAttachment(
-                                    peerUserId = conversation.peerUserId,
-                                    type = "AUDIO",
-                                    file = audioFile,
-                                    mimeType = "audio/wav"
-                                )
-                            }
-                        }
-                    } else {
+                onStartAudioRecord = {
+                    if (!recorder.isRecording()) {
                         recorder.start()
+                        voiceRecordingStartedAt = System.currentTimeMillis()
+                        voiceRecordingElapsedMs = 0L
+                        voiceCancelArmed = false
                     }
                 },
+                onAudioCancelHover = { voiceCancelArmed = it },
+                onFinishAudioRecord = {
+                    val conversation = selectedConversation ?: return@ChatsScreen
+                    if (!recorder.isRecording()) return@ChatsScreen
+                    if (voiceCancelArmed) {
+                        recorder.cancel()
+                    } else {
+                        val result = recorder.stop() ?: return@ChatsScreen
+                        if (result.durationMs >= DESKTOP_VOICE_MIN_DURATION_MS) {
+                            sendDesktopVoice(container, scope, conversation, result)
+                        } else {
+                            result.file.delete()
+                        }
+                    }
+                    voiceRecordingStartedAt = null
+                    voiceRecordingElapsedMs = 0L
+                    voiceCancelArmed = false
+                },
                 audioRecording = recorder.isRecording(),
+                recordingElapsedMs = voiceRecordingElapsedMs,
+                recordingCancelArmed = voiceCancelArmed,
+                playingVoiceId = playingVoiceId,
+                onPlayVoice = { message, attachment ->
+                    scope.launch {
+                        val file = withContext(Dispatchers.IO) {
+                            if (!attachment.localPath.isNullOrBlank()) {
+                                File(attachment.localPath)
+                            } else {
+                                container.messagingService.downloadAttachment(attachment)
+                            }
+                        }
+                        voicePlayer.toggle(
+                            message.serverMessageId,
+                            file,
+                            onStarted = {
+                                playingVoiceId = message.serverMessageId
+                                container.messagingService.markVoiceListened(message.serverMessageId)
+                            },
+                            onEnded = { playingVoiceId = null }
+                        )
+                        playingVoiceId = voicePlayer.playingId()
+                    }
+                },
                 onOpenAttachment = { attachment ->
                     scope.launch {
                         runCatching { container.messagingService.openAttachment(attachment) }
@@ -945,8 +997,14 @@ private fun ChatsScreen(
     onDraftChanged: (String) -> Unit,
     onSendText: () -> Unit,
     onSendFile: (String) -> Unit,
-    onToggleAudioRecord: () -> Unit,
+    onStartAudioRecord: () -> Unit,
+    onAudioCancelHover: (Boolean) -> Unit,
+    onFinishAudioRecord: () -> Unit,
     audioRecording: Boolean,
+    recordingElapsedMs: Long,
+    recordingCancelArmed: Boolean,
+    playingVoiceId: String?,
+    onPlayVoice: (DesktopMessage, DesktopAttachment) -> Unit,
     onOpenAttachment: (DesktopAttachment) -> Unit,
     onLoadAttachmentPreview: suspend (DesktopAttachment) -> File,
     onStartGroupCall: (DesktopConversation) -> Unit,
@@ -1097,6 +1155,8 @@ private fun ChatsScreen(
                             DesktopMessageBubble(
                                 message = message,
                                 outgoing = outgoing,
+                                playingVoiceId = playingVoiceId,
+                                onPlayVoice = onPlayVoice,
                                 onOpenAttachment = onOpenAttachment,
                                 onLoadAttachmentPreview = onLoadAttachmentPreview
                             )
@@ -1115,8 +1175,38 @@ private fun ChatsScreen(
                             if (audioRecording) "停止录音" else "语音消息",
                             true,
                             active = audioRecording,
-                            onClick = onToggleAudioRecord
+                            modifier = Modifier.pointerInput(Unit) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    onStartAudioRecord()
+                                    var cancelArmed = false
+                                    var pressed = true
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                        if (change != null) {
+                                            val nextCancel = change.position.y < down.position.y - 72.dp.toPx()
+                                            if (nextCancel != cancelArmed) {
+                                                cancelArmed = nextCancel
+                                                onAudioCancelHover(cancelArmed)
+                                            }
+                                            pressed = change.pressed
+                                        } else {
+                                            pressed = false
+                                        }
+                                    } while (pressed)
+                                    onFinishAudioRecord()
+                                }
+                            },
+                            onClick = {}
                         )
+                        if (audioRecording) {
+                            Text(
+                                if (recordingCancelArmed) "松开取消" else "松开发送 ${desktopVoiceDurationLabel(recordingElapsedMs)}",
+                                color = if (recordingCancelArmed) Color(0xFFB3261E) else Color(0xFF19423A),
+                                style = MaterialTheme.typography.caption
+                            )
+                        }
                         OutlinedTextField(
                             value = draftText,
                             onValueChange = onDraftChanged,
@@ -1347,6 +1437,8 @@ private fun DesktopConversationItem(
 private fun DesktopMessageBubble(
     message: DesktopMessage,
     outgoing: Boolean,
+    playingVoiceId: String?,
+    onPlayVoice: (DesktopMessage, DesktopAttachment) -> Unit,
     onOpenAttachment: (DesktopAttachment) -> Unit,
     onLoadAttachmentPreview: suspend (DesktopAttachment) -> File
 ) {
@@ -1388,6 +1480,8 @@ private fun DesktopMessageBubble(
                         DesktopAttachmentPreview(
                             message = message,
                             outgoing = outgoing,
+                            isPlaying = playingVoiceId == message.serverMessageId,
+                            onPlayVoice = { attachment -> onPlayVoice(message, attachment) },
                             onOpenAttachment = onOpenAttachment,
                             onLoadAttachmentPreview = onLoadAttachmentPreview
                         )
@@ -1423,6 +1517,8 @@ private fun DesktopMessageBubble(
 private fun DesktopAttachmentPreview(
     message: DesktopMessage,
     outgoing: Boolean,
+    isPlaying: Boolean,
+    onPlayVoice: (DesktopAttachment) -> Unit,
     onOpenAttachment: (DesktopAttachment) -> Unit,
     onLoadAttachmentPreview: suspend (DesktopAttachment) -> File
 ) {
@@ -1433,6 +1529,15 @@ private fun DesktopAttachmentPreview(
             outgoing = outgoing,
             onOpenAttachment = onOpenAttachment,
             onLoadAttachmentPreview = onLoadAttachmentPreview
+        )
+        return
+    }
+    if (message.type.equals("AUDIO", ignoreCase = true)) {
+        DesktopVoiceAttachmentPreview(
+            message = message,
+            outgoing = outgoing,
+            isPlaying = isPlaying,
+            onPlayVoice = onPlayVoice
         )
         return
     }
@@ -1474,6 +1579,64 @@ private fun DesktopAttachmentPreview(
             Button(onClick = { onOpenAttachment(it) }) {
                 Text(if (!it.localPath.isNullOrBlank()) "打开" else "下载")
             }
+        }
+    }
+}
+
+@Composable
+private fun DesktopVoiceAttachmentPreview(
+    message: DesktopMessage,
+    outgoing: Boolean,
+    isPlaying: Boolean,
+    onPlayVoice: (DesktopAttachment) -> Unit
+) {
+    val attachment = message.attachment
+    val textColor = if (outgoing) Color.White else Color(0xFF1A201E)
+    val mutedColor = if (outgoing) Color.White.copy(alpha = 0.76f) else Color(0xFF6B7270)
+    val seconds = (((attachment?.durationMs ?: DESKTOP_VOICE_MIN_DURATION_MS) + 999L) / 1_000L)
+        .coerceIn(1L, 120L)
+    val width = (96 + seconds.coerceAtMost(48) * 3).toInt().dp
+    Row(
+        modifier = Modifier
+            .widthIn(min = width, max = 260.dp)
+            .clickable(enabled = attachment != null) {
+                attachment?.let(onPlayVoice)
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(if (outgoing) Color.White.copy(alpha = 0.16f) else Color(0xFFD9E9E1)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                if (isPlaying) Icons.Default.MicOff else Icons.Default.Audiotrack,
+                contentDescription = null,
+                tint = if (outgoing) Color.White else Color(0xFF19423A)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                desktopVoiceDurationLabel(attachment?.durationMs),
+                color = textColor,
+                style = MaterialTheme.typography.body1.copy(fontWeight = FontWeight.Bold)
+            )
+            Text(
+                when {
+                    attachment == null -> "等待语音"
+                    attachment.localPath.isNullOrBlank() -> "缓存中"
+                    isPlaying -> "播放中"
+                    else -> "语音"
+                },
+                color = mutedColor,
+                style = MaterialTheme.typography.caption
+            )
+        }
+        if (!outgoing && !message.voiceListened) {
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFC86B24)))
         }
     }
 }
@@ -1540,10 +1703,11 @@ private fun DesktopMediaToolButton(
     contentDescription: String,
     enabled: Boolean,
     active: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(42.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
@@ -2129,6 +2293,34 @@ internal fun selectedNativeDialogFile(directory: String?, file: String?): File? 
 
 private fun detectMime(file: File): String {
     return Files.probeContentType(file.toPath()) ?: "application/octet-stream"
+}
+
+private fun sendDesktopVoice(
+    container: DesktopContainer,
+    scope: kotlinx.coroutines.CoroutineScope,
+    conversation: DesktopConversation,
+    result: DesktopVoiceRecordingResult
+) {
+    scope.launch {
+        if (conversation.conversationId.startsWith("group:")) {
+            container.messagingService.sendGroupAttachment(
+                groupId = conversation.conversationId.removePrefix("group:"),
+                conversationId = conversation.conversationId,
+                type = "AUDIO",
+                file = result.file,
+                mimeType = "audio/wav",
+                durationMs = result.durationMs
+            )
+        } else {
+            container.messagingService.sendAttachment(
+                peerUserId = conversation.peerUserId,
+                type = "AUDIO",
+                file = result.file,
+                mimeType = "audio/wav",
+                durationMs = result.durationMs
+            )
+        }
+    }
 }
 
 private fun desktopAppDir(): Path {

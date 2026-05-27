@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.awt.Desktop
 import java.io.File
 import java.nio.file.Files
@@ -154,7 +155,9 @@ class DesktopMessagingService(
         val ownerUserId = ownerUserId() ?: return
         currentConversationId = conversationId
         database.replaceMessages(ownerUserId, conversationId, conversationApi.getMessages(conversationId))
-        _messages.value = database.getMessages(ownerUserId, conversationId)
+        val loaded = database.getMessages(ownerUserId, conversationId)
+        _messages.value = loaded
+        autoCacheVoiceMessages(ownerUserId, loaded)
     }
 
     suspend fun selectConversation(conversationId: String) {
@@ -222,10 +225,16 @@ class DesktopMessagingService(
         refreshConversations()
     }
 
-    suspend fun sendAttachment(peerUserId: String, type: String, file: File, mimeType: String) {
+    suspend fun sendAttachment(
+        peerUserId: String,
+        type: String,
+        file: File,
+        mimeType: String,
+        durationMs: Long? = null
+    ) {
         val ownerUserId = ownerUserId() ?: return
         val conversationId = directConversationIdFor(ownerUserId, peerUserId)
-        val uploaded = uploadAttachment(file, mimeType)
+        val uploaded = uploadAttachment(file, mimeType, durationMs)
         messageApi.sendFile(
             SendFileMessageRequest(
                 clientMessageId = UUID.randomUUID().toString(),
@@ -240,9 +249,16 @@ class DesktopMessagingService(
         refreshConversations()
     }
 
-    suspend fun sendGroupAttachment(groupId: String, conversationId: String, type: String, file: File, mimeType: String) {
+    suspend fun sendGroupAttachment(
+        groupId: String,
+        conversationId: String,
+        type: String,
+        file: File,
+        mimeType: String,
+        durationMs: Long? = null
+    ) {
         if (ownerUserId() == null) return
-        val uploaded = uploadAttachment(file, mimeType)
+        val uploaded = uploadAttachment(file, mimeType, durationMs)
         groupApi.sendFile(
             groupId = groupId,
             request = SendGroupFileMessageRequest(
@@ -389,10 +405,31 @@ class DesktopMessagingService(
         }
     }
 
-    private suspend fun uploadAttachment(file: File, mimeType: String): AttachmentDto {
+    fun markVoiceListened(messageId: String) {
+        val ownerUserId = ownerUserId() ?: return
+        database.markVoiceListened(ownerUserId, messageId)
+        currentConversationId?.let { _messages.value = database.getMessages(ownerUserId, it) }
+    }
+
+    private suspend fun autoCacheVoiceMessages(ownerUserId: String, messages: List<DesktopMessage>) {
+        messages.asSequence()
+            .filter { it.senderUserId != ownerUserId && it.type.equals("AUDIO", ignoreCase = true) }
+            .mapNotNull { it.attachment }
+            .filter { it.localPath.isNullOrBlank() }
+            .forEach { attachment ->
+                scope.launch(Dispatchers.IO) {
+                    runCatching { downloadAttachment(attachment) }
+                }
+            }
+    }
+
+    private suspend fun uploadAttachment(file: File, mimeType: String, durationMs: Long? = null): AttachmentDto {
         val requestBody = file.asRequestBody(mimeType.toMediaTypeOrNull())
         val part = MultipartBody.Part.createFormData("file", file.name, requestBody)
-        return fileApi.uploadFile(part)
+        return fileApi.uploadFile(
+            filePart = part,
+            durationMs = durationMs?.toString()?.toRequestBody(MultipartBody.FORM)
+        )
     }
 
     private fun ownerUserId(): String? {

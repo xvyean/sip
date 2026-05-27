@@ -332,7 +332,10 @@ fun Application.messagingServerModule() {
                     mimeType = upload.mimeType,
                     size = upload.size,
                     storedPath = upload.path,
-                    publicBaseUrl = call.request.toHttpBaseUrl()
+                    publicBaseUrl = call.request.toHttpBaseUrl(),
+                    durationMs = upload.durationMs,
+                    width = upload.width,
+                    height = upload.height
                 )
             )
         }
@@ -418,9 +421,20 @@ private suspend fun saveUpload(
     Files.createDirectories(uploadsDir)
 
     var payload: UploadPayload? = null
+    var durationMs: Long? = null
+    var width: Int? = null
+    var height: Int? = null
     while (true) {
         val part = multipart.readPart() ?: break
         when (part) {
+            is PartData.FormItem -> {
+                when (part.name) {
+                    "durationMs" -> durationMs = part.value.toLongOrNull()?.takeIf { it > 0L }
+                    "width" -> width = part.value.toIntOrNull()?.takeIf { it > 0 }
+                    "height" -> height = part.value.toIntOrNull()?.takeIf { it > 0 }
+                }
+            }
+
             is PartData.FileItem -> {
                 val originalFileName = part.originalFileName?.ifBlank { null } ?: "attachment.bin"
                 val sanitized = originalFileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
@@ -447,7 +461,10 @@ private suspend fun saveUpload(
                     fileName = originalFileName,
                     mimeType = part.contentType?.toString() ?: ContentType.Application.OctetStream.toString(),
                     size = size,
-                    path = target
+                    path = target,
+                    durationMs = durationMs,
+                    width = width,
+                    height = height
                 )
             }
 
@@ -456,7 +473,11 @@ private suspend fun saveUpload(
         part.dispose()
     }
 
-    return payload ?: throw ApiException(io.ktor.http.HttpStatusCode.BadRequest, "Missing file part")
+    return (payload ?: throw ApiException(io.ktor.http.HttpStatusCode.BadRequest, "Missing file part")).copy(
+        durationMs = durationMs,
+        width = width,
+        height = height
+    )
 }
 
 private fun ApplicationRequest.toHttpBaseUrl(): String {
@@ -486,5 +507,8 @@ private data class UploadPayload(
     val fileName: String,
     val mimeType: String,
     val size: Long,
-    val path: Path
+    val path: Path,
+    val durationMs: Long?,
+    val width: Int?,
+    val height: Int?
 )

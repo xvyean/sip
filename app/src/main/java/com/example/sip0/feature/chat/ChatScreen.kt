@@ -15,6 +15,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Send
@@ -56,6 +60,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -70,6 +75,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,6 +93,9 @@ import com.example.sip0.domain.model.MessageType
 import com.example.sip0.domain.service.GroupCallUiState
 import com.example.sip0.feature.chat.media.AudioMessageRecorder
 import com.example.sip0.feature.chat.media.VideoMessageRecorder
+import com.example.sip0.feature.chat.media.VoiceMessagePlayer
+import com.example.sip0.feature.chat.media.VoiceRecordingDecision
+import com.example.sip0.feature.chat.media.VoiceRecordingPolicy
 import com.example.sip0.messaging.contract.GroupCallEntryAction
 import com.example.sip0.messaging.contract.groupCallEntryAction
 import com.example.sip0.messaging.contract.groupCallEntryEnabled
@@ -98,6 +108,7 @@ import com.example.sip0.ui.groupCallEntryTitle
 import com.example.sip0.ui.messageStatusLabel
 import com.example.sip0.ui.shortMessageTime
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -118,10 +129,42 @@ fun ChatScreenRoute(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
     val audioRecorder = remember { AudioMessageRecorder(context.cacheDir) }
+    val voicePlayer = remember { VoiceMessagePlayer(context) }
     val videoRecorder = remember { VideoMessageRecorder(context) }
     val scope = rememberCoroutineScope()
     var pendingVideoCapture by remember { mutableStateOf<VideoMessageRecorder.PendingCapture?>(null) }
     var previewImageAttachment by remember { mutableStateOf<AttachmentEntity?>(null) }
+    var voiceRecordingStartedAt by remember { mutableStateOf<Long?>(null) }
+    var voiceRecordingElapsedMs by remember { mutableStateOf(0L) }
+    var voiceCancelArmed by remember { mutableStateOf(false) }
+    var playingVoiceId by remember { mutableStateOf<String?>(null) }
+
+    fun beginAudioRecording() {
+        audioRecorder.start()
+        voiceRecordingStartedAt = System.currentTimeMillis()
+        voiceRecordingElapsedMs = 0L
+        voiceCancelArmed = false
+    }
+
+    fun finishAudioRecording(cancel: Boolean = false) {
+        if (cancel) {
+            audioRecorder.cancel()
+            Toast.makeText(context, "已取消发送", Toast.LENGTH_SHORT).show()
+        } else {
+            finishAudioRecord(audioRecorder, context, viewModel)
+        }
+        voiceRecordingStartedAt = null
+        voiceRecordingElapsedMs = 0L
+        voiceCancelArmed = false
+    }
+
+    DisposableEffect(Unit) {
+        voicePlayer.onPlaybackEnded = { playingVoiceId = null }
+        onDispose {
+            audioRecorder.cancel()
+            voicePlayer.release()
+        }
+    }
 
     val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -141,7 +184,7 @@ fun ChatScreenRoute(
         if (!granted) {
             Toast.makeText(context, "需要麦克风权限才能发送语音消息", Toast.LENGTH_SHORT).show()
         } else {
-            startOrStopAudioRecord(audioRecorder, context, viewModel)
+            beginAudioRecording()
         }
     }
 
@@ -164,6 +207,26 @@ fun ChatScreenRoute(
 
     LaunchedEffect(uiState.messages.size) {
         viewModel.markRead()
+    }
+
+    LaunchedEffect(uiState.messages) {
+        uiState.messages
+            .filter { it.message.type == MessageType.AUDIO && it.message.direction == MessageDirection.INCOMING }
+            .mapNotNull { it.attachment }
+            .filter { it.localPath.isNullOrBlank() }
+            .forEach { viewModel.downloadAttachment(ownerUserId, it.attachmentId) }
+    }
+
+    LaunchedEffect(voiceRecordingStartedAt) {
+        val startedAt = voiceRecordingStartedAt ?: return@LaunchedEffect
+        while (audioRecorder.isRecording()) {
+            voiceRecordingElapsedMs = System.currentTimeMillis() - startedAt
+            if (voiceRecordingElapsedMs >= VoiceRecordingPolicy.MAX_DURATION_MS) {
+                finishAudioRecording()
+                break
+            }
+            delay(120)
+        }
     }
 
     val isGroupChat = uiState.conversationType == "GROUP"
@@ -256,6 +319,19 @@ fun ChatScreenRoute(
                     isOutgoing = item.message.direction == MessageDirection.OUTGOING,
                     showSender = isGroupChat,
                     onImageAttachmentClick = { previewImageAttachment = it },
+                    playingVoiceId = playingVoiceId,
+                    onVoiceClick = { message, attachment ->
+                        val local = attachment.localPath?.let(::File)?.takeIf { it.exists() }
+                        if (local == null) {
+                            viewModel.downloadAttachment(ownerUserId, attachment.attachmentId)
+                        } else {
+                            voicePlayer.toggle(message.localMessageId, local) {
+                                playingVoiceId = message.localMessageId
+                                markVoiceListened(context, ownerUserId, message.localMessageId)
+                            }
+                            playingVoiceId = voicePlayer.playingId()
+                        }
+                    },
                     onAttachmentAction = { attachment ->
                         if (!attachment.localPath.isNullOrBlank()) {
                             openAttachment(
@@ -275,6 +351,8 @@ fun ChatScreenRoute(
             draftText = uiState.draftText,
             isSending = uiState.isSending,
             audioRecording = audioRecorder.isRecording(),
+            recordingElapsedMs = voiceRecordingElapsedMs,
+            recordingCancelArmed = voiceCancelArmed,
             mediaEnabled = true,
             onDraftChanged = viewModel::onDraftChanged,
             onSendText = viewModel::sendText,
@@ -283,11 +361,13 @@ fun ChatScreenRoute(
                 if (isCallBusy) {
                     Toast.makeText(context, "通话中暂不可发送语音消息", Toast.LENGTH_SHORT).show()
                 } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    startOrStopAudioRecord(audioRecorder, context, viewModel)
+                    beginAudioRecording()
                 } else {
                     audioPermission.launch(Manifest.permission.RECORD_AUDIO)
                 }
             },
+            onAudioCancelHover = { voiceCancelArmed = it },
+            onFinishAudio = { finishAudioRecording(cancel = voiceCancelArmed) },
             onCaptureVideo = {
                 if (isCallBusy) {
                     Toast.makeText(context, "通话中暂不可发送视频消息", Toast.LENGTH_SHORT).show()
@@ -444,6 +524,8 @@ private fun MessageBubble(
     isOutgoing: Boolean,
     showSender: Boolean,
     onImageAttachmentClick: (AttachmentEntity) -> Unit,
+    playingVoiceId: String?,
+    onVoiceClick: (com.example.sip0.data.local.entity.MessageEntity, AttachmentEntity) -> Unit,
     onAttachmentAction: (AttachmentEntity) -> Unit
 ) {
     Row(
@@ -499,7 +581,12 @@ private fun MessageBubble(
                         type = item.message.type,
                         attachment = item.attachment,
                         isOutgoing = isOutgoing,
+                        messageLocalId = item.message.localMessageId,
+                        isIncoming = item.message.direction == MessageDirection.INCOMING,
+                        isVoicePlaying = playingVoiceId == item.message.localMessageId,
+                        isVoiceListened = isVoiceListened(LocalContext.current, item.message.ownerUserId, item.message.localMessageId),
                         onImageAttachmentClick = onImageAttachmentClick,
+                        onVoiceClick = { attachment -> onVoiceClick(item.message, attachment) },
                         onAttachmentAction = onAttachmentAction
                     )
                 }
@@ -536,7 +623,12 @@ private fun AttachmentPreview(
     type: MessageType,
     attachment: AttachmentEntity?,
     isOutgoing: Boolean,
+    messageLocalId: String,
+    isIncoming: Boolean,
+    isVoicePlaying: Boolean,
+    isVoiceListened: Boolean,
     onImageAttachmentClick: (AttachmentEntity) -> Unit,
+    onVoiceClick: (AttachmentEntity) -> Unit,
     onAttachmentAction: (AttachmentEntity) -> Unit
 ) {
     if (attachment != null && isImageMimeType(attachment.mimeType)) {
@@ -544,6 +636,17 @@ private fun AttachmentPreview(
             attachment = attachment,
             isOutgoing = isOutgoing,
             onClick = { onImageAttachmentClick(attachment) }
+        )
+        return
+    }
+    if (type == MessageType.AUDIO) {
+        VoiceAttachmentBubble(
+            attachment = attachment,
+            isOutgoing = isOutgoing,
+            isIncoming = isIncoming,
+            isPlaying = isVoicePlaying,
+            isListened = isVoiceListened,
+            onClick = { attachment?.let(onVoiceClick) }
         )
         return
     }
@@ -640,6 +743,70 @@ private fun ImageAttachmentBubble(
                 color = if (isOutgoing) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.padding(24.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun VoiceAttachmentBubble(
+    attachment: AttachmentEntity?,
+    isOutgoing: Boolean,
+    isIncoming: Boolean,
+    isPlaying: Boolean,
+    isListened: Boolean,
+    onClick: () -> Unit
+) {
+    val textColor = if (isOutgoing) Color.White else MaterialTheme.colorScheme.onSurface
+    val mutedColor = if (isOutgoing) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val durationMs = attachment?.durationMs ?: VoiceRecordingPolicy.MIN_DURATION_MS
+    val seconds = ((durationMs + 999L) / 1_000L).coerceIn(1L, 120L)
+    val bubbleWidth = (86 + seconds.coerceAtMost(45) * 3).toInt().dp
+    Row(
+        modifier = Modifier
+            .widthIn(min = bubbleWidth, max = 230.dp)
+            .clickable(enabled = attachment != null, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .background(
+                    if (isOutgoing) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primaryContainer,
+                    CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                contentDescription = null,
+                tint = if (isOutgoing) Color.White else MaterialTheme.colorScheme.primary
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = VoiceRecordingPolicy.formatDuration(attachment?.durationMs),
+                color = textColor,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+            )
+            Text(
+                text = when {
+                    attachment == null -> "等待语音"
+                    attachment.localPath.isNullOrBlank() -> "缓存中"
+                    isPlaying -> "播放中"
+                    else -> "语音"
+                },
+                color = mutedColor,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1
+            )
+        }
+        if (isIncoming && !isListened) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(MaterialTheme.colorScheme.error, CircleShape)
             )
         }
     }
@@ -746,13 +913,18 @@ private fun ComposerBar(
     draftText: String,
     isSending: Boolean,
     audioRecording: Boolean,
+    recordingElapsedMs: Long,
+    recordingCancelArmed: Boolean,
     mediaEnabled: Boolean,
     onDraftChanged: (String) -> Unit,
     onSendText: () -> Unit,
     onPickFile: () -> Unit,
     onToggleAudio: () -> Unit,
+    onAudioCancelHover: (Boolean) -> Unit,
+    onFinishAudio: () -> Unit,
     onCaptureVideo: () -> Unit
 ) {
+    val cancelDistancePx = with(LocalDensity.current) { 72.dp.toPx() }
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 2.dp
@@ -775,7 +947,31 @@ private fun ComposerBar(
                 description = if (audioRecording) "停止录音" else "语音消息",
                 enabled = mediaEnabled,
                 active = audioRecording,
-                onClick = onToggleAudio
+                modifier = Modifier.pointerInput(mediaEnabled) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (!mediaEnabled) return@awaitEachGesture
+                        onToggleAudio()
+                        var cancelArmed = false
+                        var pressed = true
+                        do {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change != null) {
+                                val nextCancel = change.position.y < down.position.y - cancelDistancePx
+                                if (nextCancel != cancelArmed) {
+                                    cancelArmed = nextCancel
+                                    onAudioCancelHover(cancelArmed)
+                                }
+                                pressed = change.pressed
+                            } else {
+                                pressed = false
+                            }
+                        } while (pressed)
+                        onFinishAudio()
+                    }
+                },
+                onClick = {}
             )
             MediaIconButton(
                 icon = Icons.Default.Videocam,
@@ -783,6 +979,19 @@ private fun ComposerBar(
                 enabled = mediaEnabled,
                 onClick = onCaptureVideo
             )
+
+            if (audioRecording) {
+                Text(
+                    text = if (recordingCancelArmed) {
+                        "松开取消"
+                    } else {
+                        "松开发送 ${VoiceRecordingPolicy.formatDuration(recordingElapsedMs)}"
+                    },
+                    color = if (recordingCancelArmed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
 
             OutlinedTextField(
                 value = draftText,
@@ -812,6 +1021,7 @@ private fun MediaIconButton(
     description: String,
     enabled: Boolean,
     active: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     IconButton(
@@ -825,7 +1035,7 @@ private fun MediaIconButton(
             disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
         ),
-        modifier = Modifier.size(42.dp)
+        modifier = modifier.size(42.dp)
     ) {
         Icon(icon, contentDescription = description, modifier = Modifier.size(20.dp))
     }
@@ -860,26 +1070,44 @@ private fun resolveDraft(context: Context, uri: Uri): AttachmentDraft? {
     return AttachmentDraft(uri = uri, fileName = fileName, mimeType = mimeType, sizeBytes = sizeBytes)
 }
 
-private fun startOrStopAudioRecord(
+private fun finishAudioRecord(
     recorder: AudioMessageRecorder,
     context: Context,
     viewModel: ChatViewModel
 ) {
     if (recorder.isRecording()) {
-        val file = recorder.stop() ?: return
+        val result = recorder.stop() ?: return
+        if (VoiceRecordingPolicy.decide(result.durationMs) == VoiceRecordingDecision.DiscardTooShort) {
+            result.file.delete()
+            Toast.makeText(context, "说话时间太短", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val file = result.file
         viewModel.sendAttachment(
             MessageType.AUDIO,
             AttachmentDraft(
                 uri = Uri.fromFile(file),
                 fileName = file.name,
                 mimeType = "audio/mp4",
-                sizeBytes = file.length()
+                sizeBytes = file.length(),
+                durationMs = result.durationMs
             )
         )
     } else {
-        recorder.start()
+        return
         Toast.makeText(context, "正在录制语音消息...", Toast.LENGTH_SHORT).show()
     }
+}
+
+private fun voicePrefs(context: Context) =
+    context.getSharedPreferences("voice_playback_states", Context.MODE_PRIVATE)
+
+private fun markVoiceListened(context: Context, ownerUserId: String, localMessageId: String) {
+    voicePrefs(context).edit().putBoolean("$ownerUserId:$localMessageId", true).apply()
+}
+
+private fun isVoiceListened(context: Context, ownerUserId: String, localMessageId: String): Boolean {
+    return voicePrefs(context).getBoolean("$ownerUserId:$localMessageId", false)
 }
 
 private fun openAttachment(
