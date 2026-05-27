@@ -7,6 +7,7 @@ import com.example.sip0.core.rtp.MultiPeerRtpSession
 import com.example.sip0.core.rtp.MultiPeerVideoRtpSession
 import com.example.sip0.core.rtp.RtpPeerEndpoint
 import com.example.sip0.data.remote.dto.MediaEndpointDto
+import com.example.sip0.messaging.contract.LiveKitJoinInfoDto
 import com.example.sip0.media.CameraEngine
 import com.example.sip0.media.GlFrameRenderer
 import com.example.sip0.media.H264BootstrapNalCache
@@ -40,8 +41,12 @@ sealed interface GroupVideoSessionEvent {
 interface AndroidGroupCallMediaPort {
     val isMuted: Boolean
     val videoEvents: Flow<GroupVideoSessionEvent>
-    fun startMedia(localEndpoint: MediaEndpointDto, peers: List<AndroidGroupMediaPeer>): MediaEndpointDto
-    fun updatePeers(peers: List<AndroidGroupMediaPeer>): MediaEndpointDto?
+    fun startMedia(
+        localEndpoint: MediaEndpointDto,
+        peers: List<AndroidGroupMediaPeer>,
+        liveKit: LiveKitJoinInfoDto? = null
+    ): MediaEndpointDto
+    fun updatePeers(peers: List<AndroidGroupMediaPeer>, liveKit: LiveKitJoinInfoDto? = null): MediaEndpointDto?
     fun attachPreviewSurface(previewSurface: Surface)
     fun attachRemoteSurface(userId: String, surface: Surface)
     fun detachRemoteSurface(userId: String)
@@ -106,7 +111,11 @@ class AndroidGroupCallMediaAdapter(
         get() = audioController.isMuted
 
     @Synchronized
-    override fun startMedia(localEndpoint: MediaEndpointDto, peers: List<AndroidGroupMediaPeer>): MediaEndpointDto {
+    override fun startMedia(
+        localEndpoint: MediaEndpointDto,
+        peers: List<AndroidGroupMediaPeer>,
+        liveKit: LiveKitJoinInfoDto?
+    ): MediaEndpointDto {
         this.localEndpoint = localEndpoint
         this.peers = peers
         val actualEndpoint = localEndpoint.copy(
@@ -118,7 +127,7 @@ class AndroidGroupCallMediaAdapter(
     }
 
     @Synchronized
-    override fun updatePeers(peers: List<AndroidGroupMediaPeer>): MediaEndpointDto? {
+    override fun updatePeers(peers: List<AndroidGroupMediaPeer>, liveKit: LiveKitJoinInfoDto?): MediaEndpointDto? {
         this.peers = peers
         val local = localEndpoint ?: return null
         val actualEndpoint = local.copy(

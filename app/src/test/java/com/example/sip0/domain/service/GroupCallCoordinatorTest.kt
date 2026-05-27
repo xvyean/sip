@@ -22,6 +22,7 @@ import com.example.sip0.messaging.contract.GroupCallParticipantTileState
 import com.example.sip0.messaging.contract.GroupCallProductState
 import com.example.sip0.messaging.contract.GroupCallRtpPortSelector
 import com.example.sip0.messaging.contract.GroupCallUdpPortAvailability
+import com.example.sip0.messaging.contract.LiveKitJoinInfoDto
 import com.example.sip0.messaging.contract.UpdateGroupCallMediaStateRequest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -108,6 +109,44 @@ class GroupCallCoordinatorTest {
             val request = groupApi.createRequests.single()
             assertEquals("group-1", request.first)
             assertEquals(listOf("101", "102"), request.second.invitedUserIds)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `start call connects LiveKit media before any remote RTP peer joins`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val liveKit = LiveKitJoinInfoDto(
+            roomName = "group-call-call-1",
+            participantIdentity = "100",
+            liveKitUrl = "ws://127.0.0.1:7880",
+            joinToken = "header.payload.signature"
+        )
+        val media = FakeAndroidGroupCallMediaPort()
+        val coordinator = GroupCallCoordinator(
+            sessionStore = FakeGroupCallSessionStore(),
+            groupApi = FakeAndroidGroupApi(
+                callResult = groupCallSession(
+                    participants = listOf(
+                        participant("100", "Me", "JOINED", mediaEndpoint("100", 52000))
+                    ),
+                    liveKit = liveKit
+                )
+            ),
+            mediaPort = media,
+            scope = scope,
+            ioDispatcher = dispatcher
+        )
+        try {
+            coordinator.startCall("group-1")
+            advanceUntilIdle()
+
+            assertEquals(1, media.startMediaCalls)
+            assertEquals(emptyList<AndroidGroupMediaPeer>(), media.startedPeers)
+            assertEquals(liveKit, media.startedLiveKit)
+            assertTrue(coordinator.state.value.inCall)
         } finally {
             scope.cancel()
         }
@@ -1607,6 +1646,7 @@ private class FakeAndroidGroupCallMediaPort : AndroidGroupCallMediaPort {
     var localEndpoint: MediaEndpointDto? = null
     var actualLocalEndpoint: MediaEndpointDto? = null
     var startedPeers: List<AndroidGroupMediaPeer> = emptyList()
+    var startedLiveKit: LiveKitJoinInfoDto? = null
     var startMediaCalls = 0
     var updatePeersCalls = 0
     var stopMediaCalls = 0
@@ -1619,17 +1659,23 @@ private class FakeAndroidGroupCallMediaPort : AndroidGroupCallMediaPort {
     override val isMuted: Boolean = false
     override val videoEvents: Flow<GroupVideoSessionEvent> = events
 
-    override fun startMedia(localEndpoint: MediaEndpointDto, peers: List<AndroidGroupMediaPeer>): MediaEndpointDto {
+    override fun startMedia(
+        localEndpoint: MediaEndpointDto,
+        peers: List<AndroidGroupMediaPeer>,
+        liveKit: LiveKitJoinInfoDto?
+    ): MediaEndpointDto {
         startMediaCalls += 1
         startMediaFailure?.let { throw it }
         this.localEndpoint = localEndpoint
         startedPeers = peers
+        startedLiveKit = liveKit
         return actualLocalEndpoint ?: localEndpoint
     }
 
-    override fun updatePeers(peers: List<AndroidGroupMediaPeer>): MediaEndpointDto? {
+    override fun updatePeers(peers: List<AndroidGroupMediaPeer>, liveKit: LiveKitJoinInfoDto?): MediaEndpointDto? {
         updatePeersCalls += 1
         startedPeers = peers
+        startedLiveKit = liveKit
         return actualLocalEndpoint ?: localEndpoint
     }
 
@@ -1764,7 +1810,8 @@ private class FakeAndroidGroupApi(
 }
 
 private fun groupCallSession(
-    participants: List<GroupCallParticipantDto>
+    participants: List<GroupCallParticipantDto>,
+    liveKit: LiveKitJoinInfoDto? = null
 ): GroupCallSessionDto {
     return GroupCallSessionDto(
         callId = "call-1",
@@ -1776,7 +1823,8 @@ private fun groupCallSession(
         participants = participants,
         createdAt = 1L,
         startedAt = 1L,
-        expiresAt = 60_000L
+        expiresAt = 60_000L,
+        liveKit = liveKit
     )
 }
 

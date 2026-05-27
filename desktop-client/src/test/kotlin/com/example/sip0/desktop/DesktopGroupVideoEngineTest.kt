@@ -118,7 +118,7 @@ class DesktopGroupVideoEngineTest {
             engine.handleRemoteNalForTest("101", sps2)
             engine.handleRemoteNalForTest("101", pps2)
             engine.handleRemoteNalForTest("101", idr2)
-            delay(1_800L)
+            awaitNalListContainsInOrder(decoder.fedNals, listOf(sps2, pps2, idr2))
 
             assertNalListContainsInOrder(decoder.fedNals, listOf(sps2, pps2, idr2))
         } finally {
@@ -179,6 +179,15 @@ class DesktopGroupVideoEngineTest {
         error("Timed out waiting for preview")
     }
 
+    private suspend fun awaitNalListContainsInOrder(actual: List<ByteArray>, expected: List<ByteArray>) {
+        repeat(80) {
+            if (nalListContainsInOrder(actual, expected)) {
+                return
+            }
+            delay(50L)
+        }
+    }
+
     private fun DesktopGroupVideoEngine.handleRemoteNalForTest(userId: String, nalData: ByteArray) {
         val method = javaClass.getDeclaredMethod(
             "handleRemoteNal",
@@ -190,13 +199,23 @@ class DesktopGroupVideoEngineTest {
     }
 
     private fun assertNalListContainsInOrder(actual: List<ByteArray>, expected: List<ByteArray>) {
+        assertTrue(
+            nalListContainsInOrder(actual, expected),
+            "Expected NALs ${expected.map { it.toList() }} in ${actual.map { it.toList() }}"
+        )
+    }
+
+    private fun nalListContainsInOrder(actual: List<ByteArray>, expected: List<ByteArray>): Boolean {
         var searchFrom = 0
         expected.forEach { expectedNal ->
             val foundAt = actual.subList(searchFrom, actual.size)
                 .indexOfFirst { it.contentEquals(expectedNal) }
-            assertTrue(foundAt >= 0, "Expected NAL ${expectedNal.joinToString()} in ${actual.map { it.toList() }}")
+            if (foundAt < 0) {
+                return false
+            }
             searchFrom += foundAt + 1
         }
+        return true
     }
 }
 

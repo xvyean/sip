@@ -86,7 +86,10 @@ class DesktopContainer(
     val groupCallController = DesktopGroupCallController(
         scope = applicationScope,
         sessionStore = sessionStore,
-        groupApi = groupApi
+        groupApi = groupApi,
+        groupMediaPort = DesktopLiveKitWebMediaPort(
+            fallback = DesktopGroupRealtimeMediaPort(applicationScope)
+        )
     )
 
     val callController = DesktopCallController(

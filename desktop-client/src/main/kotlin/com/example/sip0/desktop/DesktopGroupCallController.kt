@@ -485,7 +485,21 @@ class DesktopGroupCallController(
                 it.state == "JOINED" &&
                 it.endpoint != null
         }
-        if (joinedRemotes.isEmpty()) {
+        val ownEndpoint = localEndpoint ?: session.participants
+            .firstOrNull { it.userId == sessionStore.cached.sipUserId }
+            ?.endpoint
+            ?: return
+        val peers = joinedRemotes.mapNotNull { participant ->
+            val endpoint = participant.endpoint ?: return@mapNotNull null
+            DesktopGroupMediaPeer(
+                userId = participant.userId,
+                displayName = participant.displayName,
+                endpoint = endpoint,
+                sdp = endpoint.toSdpInfo()
+            )
+        }
+        val hasLiveKitJoinInfo = !session.liveKit?.joinToken.isNullOrBlank()
+        if (peers.isEmpty() && !hasLiveKitJoinInfo) {
             logInfo("Group media waiting for remote participants callId=${session.callId}")
             if (activeRemoteUserIds.isNotEmpty()) {
                 stopMedia()
@@ -503,20 +517,6 @@ class DesktopGroupCallController(
             }
             return
         }
-        val ownEndpoint = localEndpoint ?: session.participants
-            .firstOrNull { it.userId == sessionStore.cached.sipUserId }
-            ?.endpoint
-            ?: return
-        val peers = joinedRemotes.mapNotNull { participant ->
-            val endpoint = participant.endpoint ?: return@mapNotNull null
-            DesktopGroupMediaPeer(
-                userId = participant.userId,
-                displayName = participant.displayName,
-                endpoint = endpoint,
-                sdp = endpoint.toSdpInfo()
-            )
-        }
-        if (peers.isEmpty()) return
 
         val peerIds = peers.map { it.userId }.toSet()
         logInfo(
@@ -525,9 +525,9 @@ class DesktopGroupCallController(
         )
         val actualEndpoint = runCatching {
             if (activeRemoteUserIds.isEmpty()) {
-                groupMediaPort.startMedia(ownEndpoint, peers)
+                groupMediaPort.startMedia(ownEndpoint, peers, session.liveKit)
             } else {
-                groupMediaPort.updatePeers(peers) ?: ownEndpoint
+                groupMediaPort.updatePeers(peers, session.liveKit) ?: ownEndpoint
             }
         }.getOrElse { error ->
             logInfo("Group media startup failed callId=${session.callId} reason=${error.message}")
@@ -544,7 +544,11 @@ class DesktopGroupCallController(
             remoteVideoReadyUserIds = retainedReadyPeers,
             isRemoteVideoReady = retainedReadyPeers.isNotEmpty(),
             videoErrorMessage = null,
-            status = "Group media connected to ${peers.size} member${if (peers.size == 1) "" else "s"}"
+            status = if (peers.isEmpty()) {
+                "LiveKit room connected"
+            } else {
+                "Group media connected to ${peers.size} member${if (peers.size == 1) "" else "s"}"
+            }
         )
     }
 

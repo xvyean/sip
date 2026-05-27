@@ -204,6 +204,14 @@ data class MediaEndpointDto(
 )
 
 @Serializable
+data class LiveKitJoinInfoDto(
+    val roomName: String,
+    val participantIdentity: String,
+    val liveKitUrl: String,
+    val joinToken: String? = null
+)
+
+@Serializable
 data class CreateGroupCallRequest(
     val endpoint: MediaEndpointDto,
     val invitedUserIds: List<String>? = null
@@ -254,7 +262,8 @@ data class GroupCallSessionDto(
     val createdAt: Long,
     val startedAt: Long? = null,
     val endedAt: Long? = null,
-    val expiresAt: Long
+    val expiresAt: Long,
+    val liveKit: LiveKitJoinInfoDto? = null
 )
 
 @Serializable

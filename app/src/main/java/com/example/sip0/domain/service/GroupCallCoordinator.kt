@@ -510,7 +510,21 @@ class GroupCallCoordinator(
                 it.state == "JOINED" &&
                 it.endpoint != null
         }
-        if (joinedRemotes.isEmpty()) {
+        val ownEndpoint = localEndpoint ?: session.participants
+            .firstOrNull { it.userId == sessionStore.cached.sipUserId }
+            ?.endpoint
+            ?: return
+        val peers = joinedRemotes.mapNotNull { participant ->
+            val endpoint = participant.endpoint ?: return@mapNotNull null
+            AndroidGroupMediaPeer(
+                userId = participant.userId,
+                displayName = participant.displayName,
+                endpoint = endpoint,
+                sdp = endpoint.toSdpInfo()
+            )
+        }
+        val hasLiveKitJoinInfo = !session.liveKit?.joinToken.isNullOrBlank()
+        if (peers.isEmpty() && !hasLiveKitJoinInfo) {
             if (activeRemoteUserIds.isNotEmpty()) {
                 stopMedia()
                 _state.value = _state.value.copy(
@@ -525,26 +539,12 @@ class GroupCallCoordinator(
             }
             return
         }
-        val ownEndpoint = localEndpoint ?: session.participants
-            .firstOrNull { it.userId == sessionStore.cached.sipUserId }
-            ?.endpoint
-            ?: return
-        val peers = joinedRemotes.mapNotNull { participant ->
-            val endpoint = participant.endpoint ?: return@mapNotNull null
-            AndroidGroupMediaPeer(
-                userId = participant.userId,
-                displayName = participant.displayName,
-                endpoint = endpoint,
-                sdp = endpoint.toSdpInfo()
-            )
-        }
-        if (peers.isEmpty()) return
         val peerIds = peers.map { it.userId }.toSet()
         val actualEndpoint = runCatching {
             if (activeRemoteUserIds.isEmpty()) {
-                mediaPort.startMedia(ownEndpoint, peers)
+                mediaPort.startMedia(ownEndpoint, peers, session.liveKit)
             } else {
-                mediaPort.updatePeers(peers) ?: ownEndpoint
+                mediaPort.updatePeers(peers, session.liveKit) ?: ownEndpoint
             }
         }.getOrElse { error ->
             handleMediaStartupFailure(error)
@@ -558,7 +558,11 @@ class GroupCallCoordinator(
             mediaPeerUserIds = peers.map { it.userId },
             isRemoteVideoReady = retainedReadyPeers.isNotEmpty(),
             remoteVideoReadyUserIds = retainedReadyPeers,
-            status = "Group media connected to ${peers.size} member${if (peers.size == 1) "" else "s"}"
+            status = if (peers.isEmpty()) {
+                "LiveKit room connected"
+            } else {
+                "Group media connected to ${peers.size} member${if (peers.size == 1) "" else "s"}"
+            }
         )
     }
 

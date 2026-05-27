@@ -16,6 +16,7 @@ import com.example.sip0.messaging.contract.GroupDto
 import com.example.sip0.messaging.contract.GroupMemberDto
 import com.example.sip0.messaging.contract.InviteGroupCallParticipantsRequest
 import com.example.sip0.messaging.contract.JoinGroupCallRequest
+import com.example.sip0.messaging.contract.LiveKitJoinInfoDto
 import com.example.sip0.messaging.contract.MarkReadRequest
 import com.example.sip0.messaging.contract.MediaEndpointDto
 import com.example.sip0.messaging.contract.MessageDto
@@ -65,7 +66,8 @@ import java.util.UUID
 
 class MessagingRepository(
     dataDir: Path,
-    private val json: Json
+    private val json: Json,
+    private val liveKitTokenService: LiveKitTokenService? = null
 ) {
     private val database = Database.connect("jdbc:sqlite:${dataDir.resolve("messaging.db")}")
 
@@ -542,8 +544,9 @@ class MessagingRepository(
             )
         }
         val dto = groupCallDto(callId)
+        val responseDto = dto.withLiveKitJoinInfo(userId)
         OperationResult(
-            response = dto,
+            response = responseDto,
             events = groupCallEvents(
                 groupId = groupId,
                 type = SocketEventTypes.GROUP_CALL_CREATE,
@@ -601,7 +604,7 @@ class MessagingRepository(
             participant[GroupCallParticipantsTable.state] == GroupCallParticipantStateDb.JOINED.name &&
             participant.matchesMediaEndpoint(request.endpoint)
         ) {
-            return@db OperationResult(response = groupCallDto(callId), events = emptyList())
+            return@db OperationResult(response = groupCallDto(callId).withLiveKitJoinInfo(userId), events = emptyList())
         }
         val now = System.currentTimeMillis()
         val updated = GroupCallParticipantsTable.update({
@@ -635,8 +638,9 @@ class MessagingRepository(
             )
         }
         val dto = groupCallDto(callId)
+        val responseDto = dto.withLiveKitJoinInfo(userId)
         OperationResult(
-            response = dto,
+            response = responseDto,
             events = groupCallEvents(
                 groupId = session[GroupCallSessionsTable.groupId],
                 type = SocketEventTypes.GROUP_CALL_JOIN,
@@ -1803,10 +1807,36 @@ class MessagingRepository(
             mediaType = session[GroupCallSessionsTable.mediaType],
             status = session[GroupCallSessionsTable.status],
             participants = participants,
+            liveKit = liveKitTokenService?.joinInfo(
+                callId = callId,
+                participantIdentity = ""
+            )?.let { info ->
+                LiveKitJoinInfoDto(
+                    roomName = info.roomName,
+                    participantIdentity = "",
+                    liveKitUrl = info.liveKitUrl,
+                    joinToken = null
+                )
+            },
             createdAt = session[GroupCallSessionsTable.createdAt],
             startedAt = session[GroupCallSessionsTable.startedAt],
             endedAt = session[GroupCallSessionsTable.endedAt],
             expiresAt = session[GroupCallSessionsTable.expiresAt]
+        )
+    }
+
+    private fun GroupCallSessionDto.withLiveKitJoinInfo(userId: String): GroupCallSessionDto {
+        val info = liveKitTokenService?.joinInfo(
+            callId = callId,
+            participantIdentity = userId
+        ) ?: return this
+        return copy(
+            liveKit = LiveKitJoinInfoDto(
+                roomName = info.roomName,
+                participantIdentity = info.participantIdentity,
+                liveKitUrl = info.liveKitUrl,
+                joinToken = info.joinToken
+            )
         )
     }
 

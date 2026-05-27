@@ -669,6 +669,55 @@ class MessagingServerIntegrationTest {
     }
 
     @Test
+    fun groupCallCreateAndJoinReturnLiveKitJoinInfoWithoutLeakingTokensFromActiveLookup() = testApplication {
+        configureMessagingServer()
+        val user100 = login("100")
+        val user101 = login("101")
+
+        val group = postJson<GroupDto, CreateGroupRequest>(
+            token = user100.accessToken,
+            path = "/v1/groups",
+            body = CreateGroupRequest(
+                name = "LiveKit group",
+                memberUserIds = listOf("101")
+            )
+        )
+
+        val created = postJson<GroupCallSessionDto, CreateGroupCallRequest>(
+            token = user100.accessToken,
+            path = "/v1/groups/${group.groupId}/calls",
+            body = CreateGroupCallRequest(endpoint = mediaEndpoint("100", 48000))
+        )
+
+        val creatorLiveKit = created.liveKit
+        assertNotNull(creatorLiveKit)
+        assertEquals("group-call-${created.callId}", creatorLiveKit?.roomName)
+        assertEquals("100", creatorLiveKit?.participantIdentity)
+        assertEquals("ws://127.0.0.1:7880", creatorLiveKit?.liveKitUrl)
+        assertTrue(creatorLiveKit?.joinToken.orEmpty().split('.').size == 3)
+
+        val activeForInvitee = getJson<GroupCallSessionDto>(
+            token = user101.accessToken,
+            path = "/v1/groups/${group.groupId}/calls/active"
+        )
+        assertEquals(created.callId, activeForInvitee.callId)
+        assertEquals(null, activeForInvitee.liveKit?.joinToken)
+
+        val joined = postJson<GroupCallSessionDto, JoinGroupCallRequest>(
+            token = user101.accessToken,
+            path = "/v1/group-calls/${created.callId}/join",
+            body = JoinGroupCallRequest(endpoint = mediaEndpoint("101", 49000))
+        )
+
+        val joinerLiveKit = joined.liveKit
+        assertNotNull(joinerLiveKit)
+        assertEquals("group-call-${created.callId}", joinerLiveKit?.roomName)
+        assertEquals("101", joinerLiveKit?.participantIdentity)
+        assertTrue(joinerLiveKit?.joinToken.orEmpty().split('.').size == 3)
+        assertTrue(joinerLiveKit?.joinToken != creatorLiveKit?.joinToken)
+    }
+
+    @Test
     fun duplicateGroupCallCreateReturnsConflictWithoutCreatingSessionOrBroadcastingEvents() = testApplication {
         configureMessagingServer()
         val user100 = login("100")

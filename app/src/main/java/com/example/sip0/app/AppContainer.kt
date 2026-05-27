@@ -21,6 +21,7 @@ import com.example.sip0.domain.service.MessageService
 import com.example.sip0.domain.service.MessageSyncOrchestrator
 import com.example.sip0.domain.service.MessagingSessionManager
 import com.example.sip0.call.AndroidGroupCallMediaAdapter
+import com.example.sip0.call.LiveKitGroupCallMediaAdapter
 import com.example.sip0.monitor.MessageMonitor
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.coroutines.CoroutineScope
@@ -81,7 +82,9 @@ class AppContainer(
     val socketManager = MessagingSocketManager(okHttpClient, sessionStore, socketEventParser, applicationScope)
     val callOverlayCoordinator = CallOverlayCoordinator()
     val messageMonitor = MessageMonitor()
-    private val groupCallMediaPort = AndroidGroupCallMediaAdapter(application)
+    private val groupCallMediaPort = LiveKitGroupCallMediaAdapter(
+        fallback = AndroidGroupCallMediaAdapter(application)
+    )
     val groupCallCoordinator = GroupCallCoordinator(
         sessionStore = sessionStore,
         groupApi = groupApi,

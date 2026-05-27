@@ -79,6 +79,7 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.video)
     implementation(libs.androidx.camera.view)
+    implementation(libs.livekit.android)
     testImplementation(project(":sip-core"))
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)

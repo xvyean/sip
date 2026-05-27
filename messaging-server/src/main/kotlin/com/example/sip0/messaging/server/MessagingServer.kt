@@ -65,7 +65,21 @@ fun Application.messagingServerModule() {
         explicitNulls = false
     }
     val dataDir = resolveDataDir()
-    val repository = MessagingRepository(dataDir, json)
+    val liveKitConfig = LiveKitConfig(
+        url = environment.config.propertyOrNull("livekit.url")?.getString()
+            ?: "ws://127.0.0.1:7880",
+        apiKey = environment.config.propertyOrNull("livekit.apiKey")?.getString()
+            ?: "devkey",
+        apiSecret = environment.config.propertyOrNull("livekit.apiSecret")?.getString()
+            ?: "secret",
+        enabled = environment.config.propertyOrNull("livekit.enabled")?.getString()?.toBooleanStrictOrNull()
+            ?: true
+    )
+    val repository = MessagingRepository(
+        dataDir = dataDir,
+        json = json,
+        liveKitTokenService = LiveKitTokenService(liveKitConfig, json)
+    )
     val socketHub = WebSocketHub(json)
 
     install(CallLogging)
