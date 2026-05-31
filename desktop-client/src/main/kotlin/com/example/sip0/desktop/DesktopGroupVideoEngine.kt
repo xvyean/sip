@@ -311,7 +311,7 @@ internal class DesktopGroupVideoEngine(
             queue = ArrayBlockingQueue(maxOf(1, dependencies.remoteNalQueueCapacity)),
             converter = Java2DFrameConverter(),
             gate = H264ParameterSetGate(),
-            previewThrottle = PreviewFrameThrottle(dependencies.previewFrameIntervalMs)
+            previewThrottle = PreviewFrameThrottle(dependencies.remotePreviewFrameIntervalMs)
         )
         pipelines[userId] = pipeline
         _remotePreviews.value = _remotePreviews.value.toMutableMap().apply { putIfAbsent(userId, null) }

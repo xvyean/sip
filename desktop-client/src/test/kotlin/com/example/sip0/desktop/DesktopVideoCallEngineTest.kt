@@ -35,20 +35,20 @@ class DesktopVideoCallEngineTest {
     }
 
     @Test
-    fun `desktop sender uses mobile-friendly low fragmentation video quality`() {
-        assertEquals(360, DesktopVideoCallEngine.WIDTH)
-        assertEquals(480, DesktopVideoCallEngine.HEIGHT)
-        assertEquals(15.0, DesktopVideoCallEngine.FPS)
-        assertTrue(DesktopVideoCallEngine.BIT_RATE in 500_000..700_000)
+    fun `desktop sender uses desktop-friendly stable video quality`() {
+        assertEquals(480, DesktopVideoCallEngine.WIDTH)
+        assertEquals(640, DesktopVideoCallEngine.HEIGHT)
+        assertEquals(20.0, DesktopVideoCallEngine.FPS)
+        assertTrue(DesktopVideoCallEngine.BIT_RATE in 1_000_000..1_400_000)
     }
 
     @Test
-    fun `desktop remote video queue keeps live latency budget tight by default`() {
+    fun `desktop remote video queue tolerates transient decoder jitter by default`() {
         val dependencies = DesktopVideoEngineDependencies()
 
         assertTrue(
-            dependencies.remoteNalQueueCapacity <= 3,
-            "remote NAL queue should drop stale P-frames before FFmpeg can build visible delay"
+            dependencies.remoteNalQueueCapacity in 8..24,
+            "remote NAL queue should absorb short FFmpeg stalls without becoming an unbounded delay buffer"
         )
     }
 

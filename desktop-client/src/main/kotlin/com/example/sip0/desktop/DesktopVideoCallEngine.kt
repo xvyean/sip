@@ -46,7 +46,7 @@ internal data class DesktopVideoEngineDependencies(
     },
     val remoteDecoderFactory: () -> DesktopRemoteVideoDecoder = { FfmpegDesktopRemoteVideoDecoder() },
     val recorderStartTimeoutMs: Long = 15_000L,
-    val remoteNalQueueCapacity: Int = 3,
+    val remoteNalQueueCapacity: Int = 12,
     val previewFrameIntervalMs: Long = 100L,
     val remotePreviewFrameIntervalMs: Long = 40L
 )
@@ -248,10 +248,10 @@ class DesktopVideoCallEngine internal constructor(
 ) {
     companion object {
         private const val TAG = "DesktopVideoCallEngine"
-        const val WIDTH = 360
-        const val HEIGHT = 480
-        const val FPS = 15.0
-        const val BIT_RATE = 600_000
+        const val WIDTH = 480
+        const val HEIGHT = 640
+        const val FPS = 20.0
+        const val BIT_RATE = 1_200_000
     }
 
     constructor() : this(DesktopVideoEngineDependencies())

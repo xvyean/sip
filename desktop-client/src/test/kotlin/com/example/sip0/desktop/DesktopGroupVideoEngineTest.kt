@@ -73,8 +73,45 @@ class DesktopGroupVideoEngineTest {
             delay(220L)
 
             assertTrue(
-                remoteFrames.size in 1..4,
-                "Expected throttled remote preview updates, got ${remoteFrames.size} frames"
+                remoteFrames.size in 2..8,
+                "Expected smooth throttled remote preview updates, got ${remoteFrames.size} frames"
+            )
+        } finally {
+            engine.stop()
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun `desktop group remote preview uses remote frame throttle instead of local preview throttle`() = runBlocking {
+        val remoteFrames = Collections.synchronizedList(mutableListOf<BufferedImage>())
+        val engine = DesktopGroupVideoEngine(
+            DesktopVideoEngineDependencies(
+                cameraGrabberFactory = {
+                    FakeGroupCameraGrabber(frame = testFrame(), grabDelayMs = 10L)
+                },
+                recorderFactory = { FakeGroupVideoRecorder() },
+                remoteDecoderFactory = {
+                    FakeGroupRemoteVideoDecoder(frame = testFrame(), grabDelayMs = 2L)
+                },
+                previewFrameIntervalMs = 1_000L,
+                remotePreviewFrameIntervalMs = 25L
+            )
+        )
+        val job = collectRemotePreviews(engine, "101", remoteFrames)
+
+        try {
+            engine.start(localPort = 0, peers = emptyList())
+            engine.handleRemoteNalForTest("101", byteArrayOf(0x67, 0x42, 0x00, 0x1f))
+            engine.handleRemoteNalForTest("101", byteArrayOf(0x68, 0xce.toByte(), 0x06))
+            engine.handleRemoteNalForTest("101", byteArrayOf(0x65, 0x11, 0x22))
+            awaitPreview(remoteFrames)
+            remoteFrames.clear()
+            delay(160L)
+
+            assertTrue(
+                remoteFrames.size >= 3,
+                "Remote preview should keep using the faster remote throttle; got ${remoteFrames.size} frames"
             )
         } finally {
             engine.stop()

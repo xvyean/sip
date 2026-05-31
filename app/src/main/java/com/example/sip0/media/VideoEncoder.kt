@@ -14,10 +14,10 @@ class VideoEncoder {
     companion object {
         private const val TAG = "VideoEncoder"
         const val MIME_TYPE = "video/avc"
-        const val WIDTH = 360
-        const val HEIGHT = 480
-        const val FPS = 15
-        const val BIT_RATE = 600_000
+        const val WIDTH = 480
+        const val HEIGHT = 640
+        const val FPS = 20
+        const val BIT_RATE = 1_200_000
         const val I_FRAME_INTERVAL = 1
         const val BITRATE_MODE = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
     }
