@@ -210,6 +210,7 @@ object GroupCallParticipantsTable : Table("group_call_participants") {
     val joinedAt = long("joined_at").nullable()
     val leftAt = long("left_at").nullable()
     val updatedAt = long("updated_at")
+    val participantInstanceId = varchar("participant_instance_id", 128).default("")
     override val primaryKey = PrimaryKey(callId, userId)
 }
 

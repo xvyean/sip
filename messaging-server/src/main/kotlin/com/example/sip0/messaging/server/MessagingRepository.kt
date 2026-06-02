@@ -761,6 +761,7 @@ class MessagingRepository(
                     it[joinedAt] = null
                     it[leftAt] = null
                     it[updatedAt] = now
+                    it[participantInstanceId] = participantInstanceIdFor(callId, targetUserId)
                 }
             } else {
                 GroupCallParticipantsTable.update({
@@ -1747,7 +1748,12 @@ class MessagingRepository(
             it[GroupCallParticipantsTable.joinedAt] = joinedAt
             it[leftAt] = null
             it[updatedAt] = now
+            it[participantInstanceId] = participantInstanceIdFor(callId, userId)
         }
+    }
+
+    private fun participantInstanceIdFor(callId: String, userId: String): String {
+        return "$callId:$userId"
     }
 
     private fun expireIfNeeded(callId: String) {

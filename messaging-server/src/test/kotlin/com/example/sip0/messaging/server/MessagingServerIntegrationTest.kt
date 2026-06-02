@@ -718,6 +718,59 @@ class MessagingServerIntegrationTest {
     }
 
     @Test
+    fun groupCallCreateWorksWithLegacyNotNullParticipantInstanceIdColumn() = testApplication {
+        val tempDir = configureMessagingServer()
+        val user100 = login("100")
+        login("101")
+
+        val group = postJson<GroupDto, CreateGroupRequest>(
+            token = user100.accessToken,
+            path = "/v1/groups",
+            body = CreateGroupRequest(
+                name = "Legacy participant instance group",
+                memberUserIds = listOf("101")
+            )
+        )
+
+        DriverManager.getConnection("jdbc:sqlite:${tempDir.resolve("messaging.db")}").use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeUpdate("DROP TABLE group_call_participants")
+                statement.executeUpdate(
+                    """
+                    CREATE TABLE group_call_participants (
+                        call_id VARCHAR(64) NOT NULL,
+                        user_id VARCHAR(64) NOT NULL,
+                        state VARCHAR(16) NOT NULL,
+                        media_ip VARCHAR(64),
+                        audio_port INTEGER,
+                        video_port INTEGER,
+                        audio_payload_type INTEGER,
+                        video_payload_type INTEGER,
+                        has_audio BOOLEAN NOT NULL DEFAULT 1,
+                        has_video BOOLEAN NOT NULL DEFAULT 1,
+                        mic_enabled BOOLEAN NOT NULL DEFAULT 1,
+                        camera_enabled BOOLEAN NOT NULL DEFAULT 1,
+                        joined_at BIGINT,
+                        left_at BIGINT,
+                        updated_at BIGINT NOT NULL,
+                        participant_instance_id VARCHAR(128) NOT NULL,
+                        PRIMARY KEY (call_id, user_id)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val call = postJson<GroupCallSessionDto, CreateGroupCallRequest>(
+            token = user100.accessToken,
+            path = "/v1/groups/${group.groupId}/calls",
+            body = CreateGroupCallRequest(endpoint = mediaEndpoint("100", 53000))
+        )
+
+        assertEquals("ACTIVE", call.status)
+    }
+
+    @Test
     fun duplicateGroupCallCreateReturnsConflictWithoutCreatingSessionOrBroadcastingEvents() = testApplication {
         configureMessagingServer()
         val user100 = login("100")
