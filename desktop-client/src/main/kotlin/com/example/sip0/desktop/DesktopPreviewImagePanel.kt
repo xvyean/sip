@@ -203,7 +203,8 @@ internal class DesktopGroupVideoGridPanel(
     private fun drawLocalPreview(graphics: Graphics) {
         val previewWidth = localPreviewBounds.width.coerceIn(1, width)
         val previewHeight = localPreviewBounds.height.coerceIn(1, height)
-        val x = localPreviewBounds.startPadding.coerceIn(0, (width - previewWidth).coerceAtLeast(0))
+        val x = (width - localPreviewBounds.startPadding - previewWidth)
+            .coerceIn(0, (width - previewWidth).coerceAtLeast(0))
         val y = (height - localPreviewBounds.bottomPadding - previewHeight)
             .coerceIn(0, (height - previewHeight).coerceAtLeast(0))
 

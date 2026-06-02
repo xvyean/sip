@@ -669,7 +669,7 @@ class MessagingServerIntegrationTest {
     }
 
     @Test
-    fun groupCallCreateAndJoinReturnLiveKitJoinInfoWithoutLeakingTokensFromActiveLookup() = testApplication {
+    fun groupCallCreateAndJoinReturnParticipantRtpEndpoints() = testApplication {
         configureMessagingServer()
         val user100 = login("100")
         val user101 = login("101")
@@ -678,7 +678,7 @@ class MessagingServerIntegrationTest {
             token = user100.accessToken,
             path = "/v1/groups",
             body = CreateGroupRequest(
-                name = "LiveKit group",
+                name = "RTP group",
                 memberUserIds = listOf("101")
             )
         )
@@ -689,19 +689,16 @@ class MessagingServerIntegrationTest {
             body = CreateGroupCallRequest(endpoint = mediaEndpoint("100", 48000))
         )
 
-        val creatorLiveKit = created.liveKit
-        assertNotNull(creatorLiveKit)
-        assertEquals("group-call-${created.callId}", creatorLiveKit?.roomName)
-        assertEquals("100", creatorLiveKit?.participantIdentity)
-        assertEquals("ws://127.0.0.1:7880", creatorLiveKit?.liveKitUrl)
-        assertTrue(creatorLiveKit?.joinToken.orEmpty().split('.').size == 3)
+        assertEquals("JOINED", created.participants.first { it.userId == "100" }.state)
+        assertEquals(48000, created.participants.first { it.userId == "100" }.endpoint?.audioPort)
+        assertEquals(null, created.participants.first { it.userId == "101" }.endpoint)
 
         val activeForInvitee = getJson<GroupCallSessionDto>(
             token = user101.accessToken,
             path = "/v1/groups/${group.groupId}/calls/active"
         )
         assertEquals(created.callId, activeForInvitee.callId)
-        assertEquals(null, activeForInvitee.liveKit?.joinToken)
+        assertEquals(48000, activeForInvitee.participants.first { it.userId == "100" }.endpoint?.audioPort)
 
         val joined = postJson<GroupCallSessionDto, JoinGroupCallRequest>(
             token = user101.accessToken,
@@ -709,12 +706,8 @@ class MessagingServerIntegrationTest {
             body = JoinGroupCallRequest(endpoint = mediaEndpoint("101", 49000))
         )
 
-        val joinerLiveKit = joined.liveKit
-        assertNotNull(joinerLiveKit)
-        assertEquals("group-call-${created.callId}", joinerLiveKit?.roomName)
-        assertEquals("101", joinerLiveKit?.participantIdentity)
-        assertTrue(joinerLiveKit?.joinToken.orEmpty().split('.').size == 3)
-        assertTrue(joinerLiveKit?.joinToken != creatorLiveKit?.joinToken)
+        assertEquals(48000, joined.participants.first { it.userId == "100" }.endpoint?.audioPort)
+        assertEquals(49000, joined.participants.first { it.userId == "101" }.endpoint?.audioPort)
     }
 
     @Test

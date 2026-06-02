@@ -1,8 +1,5 @@
 param(
-    [string]$LiveKitPath = "",
-    [string[]]$LiveKitArgs = @("--dev", "--bind", "0.0.0.0"),
     [int]$MessagingPort = 8081,
-    [int]$LiveKitPort = 7880,
     [switch]$NoDesktop
 )
 
@@ -81,87 +78,6 @@ function Wait-HttpHealth {
         Start-Sleep -Seconds 2
     }
     return $false
-}
-
-function Resolve-LiveKitExecutable {
-    param([string]$ConfiguredPath)
-    if (-not [string]::IsNullOrWhiteSpace($ConfiguredPath)) {
-        $resolved = Resolve-Path -LiteralPath $ConfiguredPath -ErrorAction SilentlyContinue
-        if ($resolved) {
-            return $resolved.Path
-        }
-        throw "LiveKitPath does not exist: $ConfiguredPath"
-    }
-
-    $command = Get-Command "livekit-server" -ErrorAction SilentlyContinue
-    if ($command) {
-        return $command.Source
-    }
-
-    $candidatePaths = @(
-        "$env:USERPROFILE\.local\bin\livekit\livekit-server.exe",
-        "$env:USERPROFILE\.sip0-tools\livekit\livekit-server.exe",
-        "$env:USERPROFILE\.sip0-tools\livekit\*\livekit-server.exe",
-        "D:\sip0-tools\livekit\livekit-server.exe",
-        "D:\sip0-tools\livekit\*\livekit-server.exe",
-        "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\LiveKit.livekit-server*\livekit-server.exe"
-    )
-    foreach ($candidate in $candidatePaths) {
-        $match = Get-ChildItem -Path $candidate -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($match) {
-            return $match.FullName
-        }
-    }
-
-    return $null
-}
-
-function Start-LiveKitIfNeeded {
-    param(
-        [string]$RepoRoot,
-        [string]$LogsDir,
-        [int]$Port,
-        [string]$ConfiguredPath,
-        [string[]]$LiveKitProcessArgs
-    )
-
-    Write-Step "Checking LiveKit on port $Port"
-    if ((Get-PortListeners -Port $Port).Count -gt 0 -or (Test-TcpPort -Port $Port)) {
-        Write-Host "LiveKit port $Port is already listening."
-        Format-PortListeners -Port $Port
-        return
-    }
-
-    $exe = Resolve-LiveKitExecutable -ConfiguredPath $ConfiguredPath
-    if (-not $exe) {
-        throw "LiveKit server was not found. Install livekit-server or run this script with -LiveKitPath C:\path\to\livekit-server.exe"
-    }
-
-    $stdoutLogPath = Join-Path $LogsDir "livekit.out.log"
-    $stderrLogPath = Join-Path $LogsDir "livekit.err.log"
-    if (-not $LiveKitProcessArgs -or $LiveKitProcessArgs.Count -eq 0) {
-        $LiveKitProcessArgs = @("--dev", "--bind", "0.0.0.0")
-    }
-
-    Write-Host "Starting LiveKit: $exe $($LiveKitProcessArgs -join ' ')"
-    Start-Process `
-        -FilePath $exe `
-        -ArgumentList $LiveKitProcessArgs `
-        -WorkingDirectory $RepoRoot `
-        -RedirectStandardOutput $stdoutLogPath `
-        -RedirectStandardError $stderrLogPath `
-        -WindowStyle Hidden
-
-    $deadline = (Get-Date).AddSeconds(45)
-    while ((Get-Date) -lt $deadline) {
-        if ((Get-PortListeners -Port $Port).Count -gt 0 -or (Test-TcpPort -Port $Port)) {
-            Write-Host "LiveKit is ready."
-            Format-PortListeners -Port $Port
-            return
-        }
-        Start-Sleep -Seconds 1
-    }
-    throw "Timed out waiting for LiveKit port $Port. Logs: $stdoutLogPath ; $stderrLogPath"
 }
 
 function Start-MessagingIfNeeded {
@@ -263,13 +179,6 @@ New-Item -ItemType Directory -Force -Path $logsDir | Out-Null
 Write-Step "Checking project"
 Write-Host "Repo: $repoRoot"
 Write-Host "Logs: $logsDir"
-
-Start-LiveKitIfNeeded `
-    -RepoRoot $repoRoot `
-    -LogsDir $logsDir `
-    -Port $LiveKitPort `
-    -ConfiguredPath $LiveKitPath `
-    -LiveKitProcessArgs $LiveKitArgs
 
 Start-MessagingIfNeeded `
     -RepoRoot $repoRoot `

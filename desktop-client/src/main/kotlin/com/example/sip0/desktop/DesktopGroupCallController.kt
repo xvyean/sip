@@ -84,6 +84,7 @@ class DesktopGroupCallController(
 
     private var localEndpoint: MediaEndpointDto? = null
     private var activeRemoteUserIds: Set<String> = emptySet()
+    private val mediaStateLock = Any()
     private val ringingReportedCallIds = mutableSetOf<String>()
 
     init {
@@ -479,6 +480,12 @@ class DesktopGroupCallController(
     }
 
     private fun startMediaIfPossible(session: GroupCallSessionDto) {
+        synchronized(mediaStateLock) {
+            startMediaIfPossibleLocked(session)
+        }
+    }
+
+    private fun startMediaIfPossibleLocked(session: GroupCallSessionDto) {
         if (!_state.value.inCall) return
         val joinedRemotes = session.participants.filter {
             it.userId != sessionStore.cached.sipUserId &&
@@ -498,23 +505,20 @@ class DesktopGroupCallController(
                 sdp = endpoint.toSdpInfo()
             )
         }
-        val hasLiveKitJoinInfo = !session.liveKit?.joinToken.isNullOrBlank()
-        if (peers.isEmpty() && !hasLiveKitJoinInfo) {
+        if (peers.isEmpty()) {
             logInfo("Group media waiting for remote participants callId=${session.callId}")
-            if (activeRemoteUserIds.isNotEmpty()) {
-                stopMedia()
-                _state.value = _state.value.copy(
-                    mediaPeerUserId = null,
-                    videoStarting = false,
-                    videoReady = false,
-                    videoErrorMessage = null,
-                    isLocalPreviewReady = false,
-                    isRemoteVideoReady = false,
-                    mediaPeerUserIds = emptyList(),
-                    remoteVideoReadyUserIds = emptySet(),
-                    status = "Waiting for another member to join"
-                )
-            }
+            if (activeRemoteUserIds.isNotEmpty()) stopMedia()
+            _state.value = _state.value.copy(
+                mediaPeerUserId = null,
+                videoStarting = false,
+                videoReady = false,
+                videoErrorMessage = null,
+                isLocalPreviewReady = false,
+                isRemoteVideoReady = false,
+                mediaPeerUserIds = emptyList(),
+                remoteVideoReadyUserIds = emptySet(),
+                status = "Waiting for another member to join"
+            )
             return
         }
 
@@ -525,9 +529,9 @@ class DesktopGroupCallController(
         )
         val actualEndpoint = runCatching {
             if (activeRemoteUserIds.isEmpty()) {
-                groupMediaPort.startMedia(ownEndpoint, peers, session.liveKit)
+                groupMediaPort.startMedia(ownEndpoint, peers)
             } else {
-                groupMediaPort.updatePeers(peers, session.liveKit) ?: ownEndpoint
+                groupMediaPort.updatePeers(peers) ?: ownEndpoint
             }
         }.getOrElse { error ->
             logInfo("Group media startup failed callId=${session.callId} reason=${error.message}")
@@ -544,11 +548,7 @@ class DesktopGroupCallController(
             remoteVideoReadyUserIds = retainedReadyPeers,
             isRemoteVideoReady = retainedReadyPeers.isNotEmpty(),
             videoErrorMessage = null,
-            status = if (peers.isEmpty()) {
-                "LiveKit room connected"
-            } else {
-                "Group media connected to ${peers.size} member${if (peers.size == 1) "" else "s"}"
-            }
+            status = "Group media connected to ${peers.size} member${if (peers.size == 1) "" else "s"}"
         )
     }
 
@@ -570,9 +570,11 @@ class DesktopGroupCallController(
     }
 
     private fun stopMedia() {
-        logInfo("Stopping group media activePeers=$activeRemoteUserIds")
-        runCatching { groupMediaPort.stopMedia() }
-        activeRemoteUserIds = emptySet()
+        synchronized(mediaStateLock) {
+            logInfo("Stopping group media activePeers=$activeRemoteUserIds")
+            runCatching { groupMediaPort.stopMedia() }
+            activeRemoteUserIds = emptySet()
+        }
     }
 
     private fun Throwable.readableMessage(fallback: String): String {

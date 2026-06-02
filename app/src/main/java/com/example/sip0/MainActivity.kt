@@ -32,6 +32,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -827,6 +829,22 @@ private fun GroupCallOverlay(
                 GroupCallSessionlessFullscreen(status = state.status)
                 return@Box
             }
+            GroupCallFullscreenVideoRoom(
+                state = state,
+                canMinimize = canMinimize,
+                showLeave = groupCallLeaveControlVisible(overlayMode, state.inCall),
+                onToggleMic = onToggleMic,
+                onToggleCamera = onToggleCamera,
+                onSwitchCamera = onSwitchCamera,
+                onInviteMissing = onInviteMissing,
+                onMinimize = onMinimize,
+                onLeave = onLeave,
+                onRemoteSurfaceAvailable = onRemoteSurfaceAvailable,
+                onRemoteSurfaceDestroyed = onRemoteSurfaceDestroyed,
+                onLocalPreviewSurfaceAvailable = onLocalPreviewSurfaceAvailable,
+                onLocalPreviewSurfaceDestroyed = onLocalPreviewSurfaceDestroyed
+            )
+            return@Box
             val remoteParticipants = session.participants.filter { participant ->
                 participant.userId != state.selfUserId
             }
@@ -950,8 +968,8 @@ private fun GroupCallOverlay(
 
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 96.dp, end = 16.dp)
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 226.dp)
                     .width(100.dp)
                     .height(140.dp)
                     .clip(RoundedCornerShape(12.dp))
@@ -1071,6 +1089,244 @@ private fun GroupCallOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GroupCallFullscreenVideoRoom(
+    state: GroupCallUiState,
+    canMinimize: Boolean,
+    showLeave: Boolean,
+    onToggleMic: () -> Unit,
+    onToggleCamera: () -> Unit,
+    onSwitchCamera: () -> Unit,
+    onInviteMissing: () -> Unit,
+    onMinimize: () -> Unit,
+    onLeave: () -> Unit,
+    onRemoteSurfaceAvailable: (String, Surface) -> Unit,
+    onRemoteSurfaceDestroyed: (String) -> Unit,
+    onLocalPreviewSurfaceAvailable: (Surface) -> Unit,
+    onLocalPreviewSurfaceDestroyed: () -> Unit
+) {
+    val session = state.session ?: return
+    val remoteParticipants = session.participants.filter { participant ->
+        participant.userId != state.selfUserId
+    }
+    val waitingForRemote = remoteParticipants.isEmpty() || state.mediaPeerUserIds.isEmpty()
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        if (remoteParticipants.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "等待其他成员加入",
+                    color = Color.White.copy(alpha = 0.86f),
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(groupCallRemoteGridColumns(remoteParticipants.size)),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 72.dp, bottom = 104.dp, start = 4.dp, end = 4.dp)
+            ) {
+                items(remoteParticipants, key = { participant -> participant.userId }) { participant ->
+                    val hasMediaPeer = participant.userId in state.mediaPeerUserIds
+                    val isRemoteReady = participant.userId in state.remoteVideoReadyUserIds
+                    val shouldShowVideoSurface = participant.state.equals("JOINED", ignoreCase = true) &&
+                        participant.cameraEnabled &&
+                        hasMediaPeer
+                    val tileLabel = groupCallParticipantTileLabel(
+                        displayName = participant.displayName,
+                        state = participant.state,
+                        cameraEnabled = participant.cameraEnabled,
+                        hasMediaPeer = hasMediaPeer,
+                        isRemoteVideoReady = isRemoteReady
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .padding(2.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF111716))
+                    ) {
+                        if (shouldShowVideoSurface) {
+                            VideoSurface(
+                                modifier = Modifier.fillMaxSize(),
+                                onSurfaceAvailable = { surface ->
+                                    onRemoteSurfaceAvailable(participant.userId, surface)
+                                },
+                                onSurfaceDestroyed = { onRemoteSurfaceDestroyed(participant.userId) }
+                            )
+                        }
+                        if (!shouldShowVideoSurface || !isRemoteReady) {
+                            Column(
+                                modifier = Modifier.align(Alignment.Center).padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AvatarCircle(
+                                    name = participant.displayName,
+                                    modifier = Modifier.size(50.dp)
+                                )
+                                Text(
+                                    text = tileLabel,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = tileLabel,
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(8.dp)
+                                    .background(Color.Black.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(top = 42.dp, start = 12.dp, end = 12.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.Black.copy(alpha = 0.42f))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f, fill = false)) {
+                Text(
+                    text = session.groupTitle,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                )
+                Text(
+                    text = groupCallMemberSummary(session.participants.map { it.state }),
+                    color = Color.White.copy(alpha = 0.72f),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            if (canMinimize) {
+                TextButton(onClick = onMinimize, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                    Text("最小化", color = Color.White)
+                }
+            }
+        }
+
+        if (waitingForRemote || state.videoStarting) {
+            Text(
+                text = when {
+                    state.videoStarting -> "视频启动中"
+                    waitingForRemote -> "等待成员视频"
+                    else -> state.status.ifBlank { "群视频通话" }
+                },
+                color = Color.White,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .background(Color.Black.copy(alpha = 0.46f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 92.dp, end = 12.dp)
+                .width(82.dp)
+                .height(112.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black)
+                .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+        ) {
+            VideoSurface(
+                modifier = Modifier.fillMaxSize(),
+                onSurfaceAvailable = onLocalPreviewSurfaceAvailable,
+                onSurfaceDestroyed = onLocalPreviewSurfaceDestroyed
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 30.dp)
+                .clip(RoundedCornerShape(32.dp))
+                .background(Color.Black.copy(alpha = 0.58f))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GroupCallRoundControlButton(
+                icon = if (state.micEnabled) Icons.Default.Mic else Icons.Default.MicOff,
+                contentDescription = if (state.micEnabled) "静音" else "取消静音",
+                active = !state.micEnabled,
+                onClick = onToggleMic
+            )
+            GroupCallRoundControlButton(
+                icon = if (state.cameraEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                contentDescription = if (state.cameraEnabled) "关闭摄像头" else "开启摄像头",
+                active = !state.cameraEnabled,
+                onClick = onToggleCamera
+            )
+            if (groupCallSwitchCameraEnabled(state.inCall, state.cameraEnabled)) {
+                GroupCallRoundControlButton(
+                    icon = Icons.Default.Cameraswitch,
+                    contentDescription = "切换摄像头",
+                    onClick = onSwitchCamera
+                )
+            }
+            if (state.inCall) {
+                GroupCallRoundControlButton(
+                    icon = Icons.Default.People,
+                    contentDescription = "邀请成员",
+                    onClick = onInviteMissing
+                )
+            }
+            if (showLeave) {
+                GroupCallRoundControlButton(
+                    icon = Icons.Default.CallEnd,
+                    contentDescription = "退出通话",
+                    danger = true,
+                    onClick = onLeave
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupCallRoundControlButton(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean = false,
+    danger: Boolean = false,
+    onClick: () -> Unit
+) {
+    val backgroundColor = when {
+        danger -> MaterialTheme.colorScheme.error
+        active -> Color.White
+        else -> Color.White.copy(alpha = 0.18f)
+    }
+    val iconColor = if (active && !danger) Color.Black else Color.White
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(48.dp).clip(CircleShape),
+        colors = IconButtonDefaults.iconButtonColors(containerColor = backgroundColor)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = iconColor
+        )
     }
 }
 

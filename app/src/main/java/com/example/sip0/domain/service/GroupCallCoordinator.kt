@@ -85,6 +85,7 @@ class GroupCallCoordinator(
     val state: StateFlow<GroupCallUiState> = _state.asStateFlow()
     private var localEndpoint: MediaEndpointDto? = null
     private var activeRemoteUserIds: Set<String> = emptySet()
+    private val mediaStateLock = Any()
     private val ringingReportedCallIds = mutableSetOf<String>()
 
     init {
@@ -504,6 +505,12 @@ class GroupCallCoordinator(
     }
 
     private fun startMediaIfPossible(session: GroupCallSessionDto) {
+        synchronized(mediaStateLock) {
+            startMediaIfPossibleLocked(session)
+        }
+    }
+
+    private fun startMediaIfPossibleLocked(session: GroupCallSessionDto) {
         if (!_state.value.inCall) return
         val joinedRemotes = session.participants.filter {
             it.userId != sessionStore.cached.sipUserId &&
@@ -523,28 +530,25 @@ class GroupCallCoordinator(
                 sdp = endpoint.toSdpInfo()
             )
         }
-        val hasLiveKitJoinInfo = !session.liveKit?.joinToken.isNullOrBlank()
-        if (peers.isEmpty() && !hasLiveKitJoinInfo) {
-            if (activeRemoteUserIds.isNotEmpty()) {
-                stopMedia()
-                _state.value = _state.value.copy(
-                    mediaPeerUserId = null,
-                    mediaPeerUserIds = emptyList(),
-                    videoStarting = false,
-                    videoReady = false,
-                    isRemoteVideoReady = false,
-                    remoteVideoReadyUserIds = emptySet(),
-                    status = "Waiting for another member to join"
-                )
-            }
+        if (peers.isEmpty()) {
+            if (activeRemoteUserIds.isNotEmpty()) stopMedia()
+            _state.value = _state.value.copy(
+                mediaPeerUserId = null,
+                mediaPeerUserIds = emptyList(),
+                videoStarting = false,
+                videoReady = false,
+                isRemoteVideoReady = false,
+                remoteVideoReadyUserIds = emptySet(),
+                status = "Waiting for another member to join"
+            )
             return
         }
         val peerIds = peers.map { it.userId }.toSet()
         val actualEndpoint = runCatching {
             if (activeRemoteUserIds.isEmpty()) {
-                mediaPort.startMedia(ownEndpoint, peers, session.liveKit)
+                mediaPort.startMedia(ownEndpoint, peers)
             } else {
-                mediaPort.updatePeers(peers, session.liveKit) ?: ownEndpoint
+                mediaPort.updatePeers(peers) ?: ownEndpoint
             }
         }.getOrElse { error ->
             handleMediaStartupFailure(error)
@@ -558,11 +562,7 @@ class GroupCallCoordinator(
             mediaPeerUserIds = peers.map { it.userId },
             isRemoteVideoReady = retainedReadyPeers.isNotEmpty(),
             remoteVideoReadyUserIds = retainedReadyPeers,
-            status = if (peers.isEmpty()) {
-                "LiveKit room connected"
-            } else {
-                "Group media connected to ${peers.size} member${if (peers.size == 1) "" else "s"}"
-            }
+            status = "Group media connected to ${peers.size} member${if (peers.size == 1) "" else "s"}"
         )
     }
 
@@ -580,8 +580,10 @@ class GroupCallCoordinator(
     }
 
     private fun stopMedia() {
-        runCatching { mediaPort.stopMedia() }
-        activeRemoteUserIds = emptySet()
+        synchronized(mediaStateLock) {
+            runCatching { mediaPort.stopMedia() }
+            activeRemoteUserIds = emptySet()
+        }
     }
 
     private fun Throwable.readableMessage(fallback: String): String {

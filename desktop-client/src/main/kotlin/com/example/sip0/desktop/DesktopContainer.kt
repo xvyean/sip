@@ -87,9 +87,7 @@ class DesktopContainer(
         scope = applicationScope,
         sessionStore = sessionStore,
         groupApi = groupApi,
-        groupMediaPort = DesktopLiveKitWebMediaPort(
-            fallback = DesktopGroupRealtimeMediaPort(applicationScope)
-        )
+        groupMediaPort = DesktopGroupRealtimeMediaPort(applicationScope)
     )
 
     val callController = DesktopCallController(

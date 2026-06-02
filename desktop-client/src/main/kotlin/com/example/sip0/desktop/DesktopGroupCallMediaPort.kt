@@ -3,7 +3,6 @@ package com.example.sip0.desktop
 import com.example.sip0.core.rtp.MultiPeerRtpSession
 import com.example.sip0.core.rtp.RtpPeerEndpoint
 import com.example.sip0.core.sip.SdpInfo
-import com.example.sip0.messaging.contract.LiveKitJoinInfoDto
 import com.example.sip0.messaging.contract.MediaEndpointDto
 import java.awt.image.BufferedImage
 import kotlinx.coroutines.CoroutineScope
@@ -36,10 +35,9 @@ interface DesktopGroupCallMediaPort {
     val videoEvents: Flow<DesktopGroupVideoEvent>
     fun startMedia(
         localEndpoint: MediaEndpointDto,
-        peers: List<DesktopGroupMediaPeer>,
-        liveKit: LiveKitJoinInfoDto? = null
+        peers: List<DesktopGroupMediaPeer>
     ): MediaEndpointDto
-    fun updatePeers(peers: List<DesktopGroupMediaPeer>, liveKit: LiveKitJoinInfoDto? = null): MediaEndpointDto?
+    fun updatePeers(peers: List<DesktopGroupMediaPeer>): MediaEndpointDto?
     fun stopMedia()
     fun stopVideoMedia()
     fun setCameraEnabled(enabled: Boolean)
@@ -64,8 +62,7 @@ class DesktopGroupRealtimeMediaPort(
 
     override fun startMedia(
         localEndpoint: MediaEndpointDto,
-        peers: List<DesktopGroupMediaPeer>,
-        liveKit: LiveKitJoinInfoDto?
+        peers: List<DesktopGroupMediaPeer>
     ): MediaEndpointDto {
         logInfo("Starting group media local=${localEndpoint.describe()} peers=${peers.describePeers()}")
         this.localEndpoint = localEndpoint
@@ -78,7 +75,7 @@ class DesktopGroupRealtimeMediaPort(
         return actualEndpoint
     }
 
-    override fun updatePeers(peers: List<DesktopGroupMediaPeer>, liveKit: LiveKitJoinInfoDto?): MediaEndpointDto? {
+    override fun updatePeers(peers: List<DesktopGroupMediaPeer>): MediaEndpointDto? {
         val local = localEndpoint ?: return null
         logInfo("Updating group media peers=${peers.describePeers()}")
         val actualEndpoint = local.copy(

@@ -1067,7 +1067,7 @@ private fun ChatsScreen(
                                     color = Color(0xFF1A201E)
                                 )
                                 Text(
-                                    if (selectedConversation.conversationId.startsWith("group:")) "缇よ亰" else "鍗曡亰",
+                                    if (selectedConversation.conversationId.startsWith("group:")) "群聊" else "单聊",
                                     style = MaterialTheme.typography.caption,
                                     color = Color(0xFF6B7270)
                                 )
@@ -1831,117 +1831,174 @@ private fun DesktopGroupCallPanel(
     onMinimize: () -> Unit
 ) {
     val session = state.session
-    Card(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("群视频通话", style = MaterialTheme.typography.h5)
-            Text(desktopCallStatusLabel(state.status))
-            if (session == null) {
-                Text("暂无群通话")
-                return@Column
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0F1413))) {
+        if (session == null) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("群视频通话", style = MaterialTheme.typography.h5, color = Color.White)
+                Text("暂无群通话", color = Color.White.copy(alpha = 0.72f))
             }
-            Text("${session.groupTitle} · ${session.status}")
-            if (state.inviteVisible) {
-                Text("来自 ${session.initiatorUserId} 的群视频邀请")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onJoin) { Text("加入") }
-                    Button(onClick = onReject) { Text("拒绝") }
-                    Button(onClick = onIgnore) { Text("稍后") }
+            return@Box
+        }
+
+        if (state.inviteVisible) {
+            Card(
+                modifier = Modifier.align(Alignment.Center).width(440.dp),
+                backgroundColor = Color(0xFF17211F),
+                shape = RoundedCornerShape(18.dp),
+                elevation = 8.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text("收到群视频邀请", style = MaterialTheme.typography.h5, color = Color.White)
+                    Text("${session.groupTitle} · 发起人 ${session.initiatorUserId}", color = Color.White.copy(alpha = 0.72f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = onReject) { Text("拒绝") }
+                        Button(onClick = onIgnore) { Text("稍后") }
+                        Button(onClick = onJoin) { Text("加入") }
+                    }
                 }
-            } else {
-                if (state.inCall) {
-                    val localPreview by localPreviewFlow.collectAsState()
-                    val remotePreviews by remotePreviewsFlow.collectAsState()
-                    val density = LocalDensity.current
-                    val localPreviewBounds = with(density) {
-                        DesktopLocalPreviewBounds(
-                            width = 110.dp.roundToPx(),
-                            height = 146.dp.roundToPx(),
-                            startPadding = 16.dp.roundToPx(),
-                            bottomPadding = 16.dp.roundToPx()
-                        )
-                    }
+            }
+            return@Box
+        }
 
-                    val remoteImagesByParticipant = linkedMapOf<String, BufferedImage?>()
-                    val remotePlaceholdersByParticipant = linkedMapOf<String, String>()
-                    session.participants
-                        .filter { it.userId != state.selfUserId }
-                        .forEach { participant ->
-                            val hasMediaPeer = participant.userId in state.mediaPeerUserIds ||
-                                participant.userId in remotePreviews
-                            val isRemoteReady = participant.userId in state.remoteVideoReadyUserIds ||
-                                remotePreviews[participant.userId] != null
-                            val shouldShowRemoteImage = participant.state.equals("JOINED", ignoreCase = true) &&
-                                participant.cameraEnabled &&
-                                hasMediaPeer
-                            remoteImagesByParticipant[participant.userId] =
-                                if (shouldShowRemoteImage) remotePreviews[participant.userId] else null
-                            remotePlaceholdersByParticipant[participant.userId] =
-                                desktopGroupCallParticipantTileLabel(
-                                    displayName = participant.displayName,
-                                    state = participant.state,
-                                    cameraEnabled = participant.cameraEnabled,
-                                    hasMediaPeer = hasMediaPeer,
-                                    isRemoteVideoReady = isRemoteReady
-                                )
-                        }
-
-                    DesktopGroupVideoPanel(
-                        remoteImages = remoteImagesByParticipant,
-                        remotePlaceholders = remotePlaceholdersByParticipant,
-                        localImage = localPreview,
-                        localPreviewBounds = localPreviewBounds,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        placeholder = groupVideoPlaceholder(state)
-                    )
-                    Text(
-                        desktopGroupCallMemberSummary(session.participants.map { it.state }),
-                        style = MaterialTheme.typography.caption,
-                        color = Color(0xFF49625C)
-                    )
-                    DesktopGroupCallMemberStatusList(
-                        participants = session.participants,
-                        modifier = Modifier.fillMaxWidth().height(128.dp)
-                    )
-                    if (!state.videoErrorMessage.isNullOrBlank()) {
-                        Text(state.videoErrorMessage.orEmpty(), color = Color(0xFF8A2F20))
-                    }
-                } else {
-                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(session.participants) { participant ->
-                            Card(backgroundColor = Color(0xFFF8F5EE)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(participant.displayName)
-                                    Text(groupParticipantStatus(participant))
-                                }
+        if (!state.inCall) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("${session.groupTitle} · 群视频通话", style = MaterialTheme.typography.h5, color = Color.White)
+                LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(session.participants) { participant ->
+                        Card(backgroundColor = Color(0xFF1B2422), elevation = 0.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(participant.displayName, color = Color.White)
+                                Text(groupParticipantStatus(participant), color = Color.White.copy(alpha = 0.72f))
                             }
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.inCall) {
-                        Button(onClick = onMinimize) {
-                            Text("最小化")
-                        }
-                    }
-                    Button(onClick = onToggleMic) {
-                        Text(if (state.micEnabled) "静音" else "取消静音")
-                    }
-                    Button(onClick = onToggleCamera) {
-                        Text(if (state.cameraEnabled) "关闭摄像头" else "开启摄像头")
-                    }
-                    if (state.inCall) {
-                        Button(onClick = onInviteMissing) {
-                            Text("邀请成员")
-                        }
-                    }
-                    Button(onClick = onLeave) {
-                        Text("退出")
-                    }
-                }
-                Text("MVP 支持已加入成员之间的多方音视频；真实多端画面、音频录制和端口占用仍需设备联调。")
+                Button(onClick = onLeave) { Text("退出") }
+            }
+            return@Box
+        }
+
+        val localPreview by localPreviewFlow.collectAsState()
+        val remotePreviews by remotePreviewsFlow.collectAsState()
+        val density = LocalDensity.current
+        val localPreviewBounds = with(density) {
+            DesktopLocalPreviewBounds(
+                width = 120.dp.roundToPx(),
+                height = 156.dp.roundToPx(),
+                startPadding = 18.dp.roundToPx(),
+                bottomPadding = 92.dp.roundToPx()
+            )
+        }
+
+        val remoteImagesByParticipant = linkedMapOf<String, BufferedImage?>()
+        val remotePlaceholdersByParticipant = linkedMapOf<String, String>()
+        session.participants
+            .filter { it.userId != state.selfUserId }
+            .forEach { participant ->
+                val hasMediaPeer = participant.userId in state.mediaPeerUserIds ||
+                    participant.userId in remotePreviews
+                val isRemoteReady = participant.userId in state.remoteVideoReadyUserIds ||
+                    remotePreviews[participant.userId] != null
+                val shouldShowRemoteImage = participant.state.equals("JOINED", ignoreCase = true) &&
+                    participant.cameraEnabled &&
+                    hasMediaPeer
+                remoteImagesByParticipant[participant.userId] =
+                    if (shouldShowRemoteImage) remotePreviews[participant.userId] else null
+                remotePlaceholdersByParticipant[participant.userId] =
+                    desktopGroupCallParticipantTileLabel(
+                        displayName = participant.displayName,
+                        state = participant.state,
+                        cameraEnabled = participant.cameraEnabled,
+                        hasMediaPeer = hasMediaPeer,
+                        isRemoteVideoReady = isRemoteReady
+                    )
+            }
+
+        DesktopGroupVideoPanel(
+            remoteImages = remoteImagesByParticipant,
+            remotePlaceholders = remotePlaceholdersByParticipant,
+            localImage = localPreview,
+            localPreviewBounds = localPreviewBounds,
+            modifier = Modifier.fillMaxSize(),
+            placeholder = groupVideoPlaceholder(state)
+        )
+
+        Column(
+            modifier = Modifier.align(Alignment.TopStart).padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("${session.groupTitle} · 群视频通话", style = MaterialTheme.typography.h5, color = Color.White)
+            Text(
+                "${desktopGroupCallMemberSummary(session.participants.map { it.state })} · ${desktopCallStatusLabel(state.status)}",
+                color = Color.White.copy(alpha = 0.78f),
+                style = MaterialTheme.typography.body2
+            )
+            if (!state.videoErrorMessage.isNullOrBlank()) {
+                Text(state.videoErrorMessage.orEmpty(), color = Color(0xFFFFD4CF), style = MaterialTheme.typography.caption)
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 24.dp)
+                .clip(RoundedCornerShape(30.dp))
+                .background(Color.Black.copy(alpha = 0.68f))
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DesktopCallControlIcon(
+                icon = if (state.micEnabled) Icons.Default.Mic else Icons.Default.MicOff,
+                label = if (state.micEnabled) "静音" else "取消静音",
+                active = !state.micEnabled,
+                enabled = true,
+                onClick = onToggleMic
+            )
+            DesktopCallControlIcon(
+                icon = Icons.Default.Videocam,
+                label = if (state.cameraEnabled) "关闭摄像头" else "开启摄像头",
+                active = !state.cameraEnabled,
+                enabled = true,
+                onClick = onToggleCamera
+            )
+            DesktopCallControlIcon(
+                icon = Icons.Default.People,
+                label = "邀请成员",
+                active = false,
+                enabled = true,
+                onClick = onInviteMissing
+            )
+            DesktopCallControlIcon(
+                icon = Icons.Default.Refresh,
+                label = "最小化",
+                active = false,
+                enabled = true,
+                onClick = onMinimize
+            )
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFE53935))
+                    .clickable(onClick = onLeave),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.CallEnd, contentDescription = "退出", tint = Color.White)
             }
         }
     }

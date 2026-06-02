@@ -14,7 +14,6 @@ import com.example.sip0.messaging.contract.GroupCallUdpPortAvailability
 import com.example.sip0.messaging.contract.GroupDto
 import com.example.sip0.messaging.contract.InviteGroupCallParticipantsRequest
 import com.example.sip0.messaging.contract.JoinGroupCallRequest
-import com.example.sip0.messaging.contract.LiveKitJoinInfoDto
 import com.example.sip0.messaging.contract.MediaEndpointDto
 import com.example.sip0.messaging.contract.MessageDto
 import com.example.sip0.messaging.contract.SendGroupFileMessageRequest
@@ -111,15 +110,9 @@ class DesktopGroupCallControllerTest {
     }
 
     @Test
-    fun `start call opens LiveKit web media before any remote RTP peer joins`() = runBlocking {
+    fun `start call waits for remote RTP peer before starting media`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val sessionStore = FakeDesktopSessionStore()
-        val liveKit = LiveKitJoinInfoDto(
-            roomName = "group-call-call-1",
-            participantIdentity = "100",
-            liveKitUrl = "ws://127.0.0.1:7880",
-            joinToken = "header.payload.signature"
-        )
         val media = FakeDesktopGroupCallMediaPort()
         val controller = DesktopGroupCallController(
             scope = scope,
@@ -128,8 +121,7 @@ class DesktopGroupCallControllerTest {
                 createCallResult = groupCallSession(
                     participants = listOf(
                         participant("100", "Me", "JOINED", mediaEndpoint("100", 54000))
-                    ),
-                    liveKit = liveKit
+                    )
                 )
             ),
             groupMediaPort = media,
@@ -139,10 +131,10 @@ class DesktopGroupCallControllerTest {
             controller.startCall("group-1")
             delay(100)
 
-            assertEquals(1, media.startMediaCalls)
+            assertEquals(0, media.startMediaCalls)
             assertEquals(emptyList<DesktopGroupMediaPeer>(), media.startedPeers)
-            assertEquals(liveKit, media.startedLiveKit)
             assertTrue(controller.state.value.inCall)
+            assertEquals("Waiting for another member to join", controller.state.value.status)
         } finally {
             scope.cancel()
         }
@@ -906,6 +898,48 @@ class DesktopGroupCallControllerTest {
         }
     }
 
+    @Test
+    fun `concurrent socket updates do not start media more than once`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val sessionStore = FakeDesktopSessionStore()
+        val media = FakeDesktopGroupCallMediaPort().apply {
+            startMediaDelayMillis = 150
+        }
+        val initialSession = groupCallSession(
+            participants = listOf(
+                participant("100", "Me", "JOINED", mediaEndpoint("100", 54000)),
+                participant("101", "Alice", "INVITED", null)
+            )
+        )
+        val controller = DesktopGroupCallController(
+            scope = scope,
+            sessionStore = sessionStore,
+            groupApi = FakeGroupApi(createCallResult = initialSession),
+            groupMediaPort = media,
+            ioDispatcher = Dispatchers.Default
+        )
+        try {
+            controller.startCall("group-1")
+            delay(100)
+            val update = groupCallSession(
+                participants = listOf(
+                    participant("100", "Me", "JOINED", mediaEndpoint("100", 54000)),
+                    participant("101", "Alice", "JOINED", mediaEndpoint("101", 54100))
+                )
+            )
+
+            controller.onSocketEvent(SocketDomainEvent.GroupCallJoin(seq = 1, payload = update))
+            controller.onSocketEvent(SocketDomainEvent.GroupCallMemberUpdate(seq = 2, payload = update))
+            delay(500)
+
+            assertEquals(1, media.startMediaCalls)
+            assertEquals(1, media.updatePeersCalls)
+            assertEquals(listOf("101"), media.startedPeers.map { it.userId })
+        } finally {
+            scope.cancel()
+        }
+    }
+
 
     @Test
     fun `toggle mic publishes group call media state`() = runBlocking {
@@ -1317,11 +1351,11 @@ private class FakeDesktopGroupCallMediaPort : DesktopGroupCallMediaPort {
     var localEndpoint: MediaEndpointDto? = null
     var actualLocalEndpoint: MediaEndpointDto? = null
     var startedPeers: List<DesktopGroupMediaPeer> = emptyList()
-    var startedLiveKit: LiveKitJoinInfoDto? = null
     var startMediaCalls = 0
     var updatePeersCalls = 0
     var stopMediaCalls: Int = 0
     var stopVideoMediaCalls: Int = 0
+    var startMediaDelayMillis: Long = 0
     var startMediaFailure: RuntimeException? = null
     val cameraEnabledChanges = mutableListOf<Boolean>()
 
@@ -1330,26 +1364,29 @@ private class FakeDesktopGroupCallMediaPort : DesktopGroupCallMediaPort {
     override val remotePreviews: StateFlow<Map<String, BufferedImage?>> = remotes
     override val videoEvents: Flow<DesktopGroupVideoEvent> = events
 
+    @Synchronized
     override fun startMedia(
         localEndpoint: MediaEndpointDto,
-        peers: List<DesktopGroupMediaPeer>,
-        liveKit: LiveKitJoinInfoDto?
+        peers: List<DesktopGroupMediaPeer>
     ): MediaEndpointDto {
         startMediaCalls += 1
+        if (startMediaDelayMillis > 0) {
+            Thread.sleep(startMediaDelayMillis)
+        }
         startMediaFailure?.let { throw it }
         this.localEndpoint = localEndpoint
         startedPeers = peers
-        startedLiveKit = liveKit
         return actualLocalEndpoint ?: localEndpoint
     }
 
-    override fun updatePeers(peers: List<DesktopGroupMediaPeer>, liveKit: LiveKitJoinInfoDto?): MediaEndpointDto? {
+    @Synchronized
+    override fun updatePeers(peers: List<DesktopGroupMediaPeer>): MediaEndpointDto? {
         updatePeersCalls += 1
         startedPeers = peers
-        startedLiveKit = liveKit
         return actualLocalEndpoint ?: localEndpoint
     }
 
+    @Synchronized
     override fun stopMedia() {
         stopMediaCalls += 1
     }
@@ -1529,8 +1566,7 @@ private class FakeGroupApi(
 }
 
 private fun groupCallSession(
-    participants: List<GroupCallParticipantDto>,
-    liveKit: LiveKitJoinInfoDto? = null
+    participants: List<GroupCallParticipantDto>
 ): GroupCallSessionDto {
     return GroupCallSessionDto(
         callId = "call-1",
@@ -1542,8 +1578,7 @@ private fun groupCallSession(
         participants = participants,
         createdAt = 1L,
         startedAt = 1L,
-        expiresAt = 60_000L,
-        liveKit = liveKit
+        expiresAt = 60_000L
     )
 }
 

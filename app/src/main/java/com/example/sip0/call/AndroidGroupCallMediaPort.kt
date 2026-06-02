@@ -7,7 +7,6 @@ import com.example.sip0.core.rtp.MultiPeerRtpSession
 import com.example.sip0.core.rtp.MultiPeerVideoRtpSession
 import com.example.sip0.core.rtp.RtpPeerEndpoint
 import com.example.sip0.data.remote.dto.MediaEndpointDto
-import com.example.sip0.messaging.contract.LiveKitJoinInfoDto
 import com.example.sip0.media.CameraEngine
 import com.example.sip0.media.GlFrameRenderer
 import com.example.sip0.media.H264BootstrapNalCache
@@ -43,10 +42,9 @@ interface AndroidGroupCallMediaPort {
     val videoEvents: Flow<GroupVideoSessionEvent>
     fun startMedia(
         localEndpoint: MediaEndpointDto,
-        peers: List<AndroidGroupMediaPeer>,
-        liveKit: LiveKitJoinInfoDto? = null
+        peers: List<AndroidGroupMediaPeer>
     ): MediaEndpointDto
-    fun updatePeers(peers: List<AndroidGroupMediaPeer>, liveKit: LiveKitJoinInfoDto? = null): MediaEndpointDto?
+    fun updatePeers(peers: List<AndroidGroupMediaPeer>): MediaEndpointDto?
     fun attachPreviewSurface(previewSurface: Surface)
     fun attachRemoteSurface(userId: String, surface: Surface)
     fun detachRemoteSurface(userId: String)
@@ -113,8 +111,7 @@ class AndroidGroupCallMediaAdapter(
     @Synchronized
     override fun startMedia(
         localEndpoint: MediaEndpointDto,
-        peers: List<AndroidGroupMediaPeer>,
-        liveKit: LiveKitJoinInfoDto?
+        peers: List<AndroidGroupMediaPeer>
     ): MediaEndpointDto {
         this.localEndpoint = localEndpoint
         this.peers = peers
@@ -127,7 +124,7 @@ class AndroidGroupCallMediaAdapter(
     }
 
     @Synchronized
-    override fun updatePeers(peers: List<AndroidGroupMediaPeer>, liveKit: LiveKitJoinInfoDto?): MediaEndpointDto? {
+    override fun updatePeers(peers: List<AndroidGroupMediaPeer>): MediaEndpointDto? {
         this.peers = peers
         val local = localEndpoint ?: return null
         val actualEndpoint = local.copy(
