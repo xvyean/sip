@@ -1,10 +1,13 @@
 package com.example.sip0.desktop
 
+import com.example.sip0.core.rtp.LowLatencyPcmMixer
 import com.example.sip0.core.rtp.MultiPeerRtpSession
 import com.example.sip0.core.rtp.RtpPeerEndpoint
 import com.example.sip0.core.sip.SdpInfo
 import com.example.sip0.messaging.contract.MediaEndpointDto
 import java.awt.image.BufferedImage
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +55,9 @@ class DesktopGroupRealtimeMediaPort(
     private var localEndpoint: MediaEndpointDto? = null
     private var audioEngine: DesktopAudioEngine? = null
     private var audioSession: MultiPeerRtpSession? = null
+    private var audioMixer: LowLatencyPcmMixer? = null
+    private val audioPlayoutRunning = AtomicBoolean(false)
+    private var audioPlayoutThread: Thread? = null
 
     override val isMuted: Boolean
         get() = audioEngine?.isMuted ?: false
@@ -128,6 +134,7 @@ class DesktopGroupRealtimeMediaPort(
         val codec = peers.firstOrNull()?.sdp?.preferredCodec() ?: SdpInfo.CodecInfo(0, "PCMU", 8000)
         val nextSession = MultiPeerRtpSession(localEndpoint.audioPort, codec.payloadType)
         val nextAudio = DesktopAudioEngine()
+        val nextMixer = LowLatencyPcmMixer()
         nextAudio.captureCallback = object : DesktopAudioEngine.CaptureCallback {
             override fun onCaptured(pcm: ShortArray) {
                 nextSession.sendFrame(pcm)
@@ -135,13 +142,15 @@ class DesktopGroupRealtimeMediaPort(
         }
         nextSession.listener = object : MultiPeerRtpSession.Listener {
             override fun onRtpReceived(peerId: String?, pcmSamples: ShortArray) {
-                nextAudio.play(pcmSamples)
+                nextMixer.offer(peerId, pcmSamples)
             }
         }
         nextSession.start(endpoints)
         nextAudio.start()
+        startAudioPlayout(nextAudio, nextMixer)
         audioSession = nextSession
         audioEngine = nextAudio
+        audioMixer = nextMixer
         return nextSession.boundLocalPort.takeIf { it > 0 } ?: localEndpoint.audioPort
     }
 
@@ -157,10 +166,32 @@ class DesktopGroupRealtimeMediaPort(
 
     private fun stopAudio() {
         logInfo("Stopping group audio")
+        stopAudioPlayout()
         runCatching { audioEngine?.stop() }
         runCatching { audioSession?.stop() }
+        audioMixer?.clear()
         audioEngine = null
         audioSession = null
+        audioMixer = null
+    }
+
+    private fun startAudioPlayout(audio: DesktopAudioEngine, mixer: LowLatencyPcmMixer) {
+        if (!audioPlayoutRunning.compareAndSet(false, true)) return
+        audioPlayoutThread = thread(name = "desktop-group-audio-playout", isDaemon = true) {
+            while (audioPlayoutRunning.get()) {
+                val frame = mixer.takeMixedFrame()
+                if (frame != null) {
+                    audio.play(frame)
+                } else {
+                    Thread.sleep(5)
+                }
+            }
+        }
+    }
+
+    private fun stopAudioPlayout() {
+        audioPlayoutRunning.set(false)
+        audioPlayoutThread = null
     }
 
     private fun MediaEndpointDto.describe(): String {

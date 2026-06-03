@@ -1,8 +1,11 @@
 package com.example.sip0.call
 
 import com.example.sip0.core.rtp.MultiPeerRtpSession
+import com.example.sip0.core.rtp.LowLatencyPcmMixer
 import com.example.sip0.core.rtp.RtpPeerEndpoint
 import com.example.sip0.media.AudioEngine
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 internal interface GroupAudioEnginePort {
     var captureCallback: ((ShortArray) -> Unit)?
@@ -28,6 +31,9 @@ internal class GroupAudioMediaController(
 ) {
     private var audioEngine: GroupAudioEnginePort? = null
     private var audioSession: GroupAudioRtpSessionPort? = null
+    private var mixer: LowLatencyPcmMixer? = null
+    private val playoutRunning = AtomicBoolean(false)
+    private var playoutThread: Thread? = null
 
     val isMuted: Boolean
         get() = audioEngine?.isMuted ?: false
@@ -52,16 +58,19 @@ internal class GroupAudioMediaController(
 
         val nextSession = rtpSessionFactory(localPort, payloadType)
         val nextAudio = audioEngineFactory()
+        val nextMixer = LowLatencyPcmMixer()
         nextAudio.captureCallback = { pcm -> nextSession.sendFrame(pcm) }
-        nextSession.listener = { _, pcmSamples -> nextAudio.play(pcmSamples) }
+        nextSession.listener = { peerId, pcmSamples -> nextMixer.offer(peerId, pcmSamples) }
 
         audioSession = nextSession
         audioEngine = nextAudio
+        mixer = nextMixer
         var boundPort = localPort
         runCatching {
             nextSession.start(peers)
             boundPort = nextSession.boundLocalPort.takeIf { it > 0 } ?: localPort
             nextAudio.start()
+            startPlayout(nextAudio, nextMixer)
         }.onFailure { error ->
             stop()
             onFailure(error)
@@ -77,10 +86,32 @@ internal class GroupAudioMediaController(
     }
 
     fun stop() {
+        stopPlayout()
         runCatching { audioEngine?.stop() }
         runCatching { audioSession?.stop() }
+        mixer?.clear()
+        mixer = null
         audioEngine = null
         audioSession = null
+    }
+
+    private fun startPlayout(audio: GroupAudioEnginePort, mixer: LowLatencyPcmMixer) {
+        if (!playoutRunning.compareAndSet(false, true)) return
+        playoutThread = thread(name = "group-audio-playout", isDaemon = true) {
+            while (playoutRunning.get()) {
+                val frame = mixer.takeMixedFrame()
+                if (frame != null) {
+                    audio.play(frame)
+                } else {
+                    Thread.sleep(5)
+                }
+            }
+        }
+    }
+
+    private fun stopPlayout() {
+        playoutRunning.set(false)
+        playoutThread = null
     }
 }
 
