@@ -4,9 +4,9 @@ import com.example.sip0.core.rtp.VideoRtpSession as CoreVideoRtpSession
 import com.example.sip0.core.rtp.VideoRtpDiagnostics
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.OutputStream
-import java.io.PipedInputStream
-import java.io.PipedOutputStream
+import java.util.ArrayDeque
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -46,7 +46,7 @@ internal data class DesktopVideoEngineDependencies(
     },
     val remoteDecoderFactory: () -> DesktopRemoteVideoDecoder = { FfmpegDesktopRemoteVideoDecoder() },
     val recorderStartTimeoutMs: Long = 15_000L,
-    val remoteNalQueueCapacity: Int = 12,
+    val remoteNalQueueCapacity: Int = 4,
     val previewFrameIntervalMs: Long = 100L,
     val remotePreviewFrameIntervalMs: Long = 40L
 )
@@ -78,6 +78,7 @@ internal interface DesktopRemoteVideoDecoder {
     fun start()
     fun feedNal(nalData: ByteArray)
     fun grabImage(): Frame?
+    fun diagnosticsSnapshot(): String = "none"
     fun stop()
     fun release()
 }
@@ -207,9 +208,8 @@ internal class FfmpegDesktopVideoRecorder(
 }
 
 internal class FfmpegDesktopRemoteVideoDecoder : DesktopRemoteVideoDecoder {
-    private val input = PipedInputStream(64 * 1024)
-    private val output = PipedOutputStream(input)
-    private val grabber = FFmpegFrameGrabber(input).apply {
+    private val input = LowLatencyAnnexBInputStream(maxQueuedNals = 4)
+    private val grabber = FFmpegFrameGrabber(input, 0).apply {
         format = "h264"
         imageWidth = DesktopVideoCallEngine.WIDTH
         imageHeight = DesktopVideoCallEngine.HEIGHT
@@ -225,21 +225,147 @@ internal class FfmpegDesktopRemoteVideoDecoder : DesktopRemoteVideoDecoder {
     }
 
     override fun feedNal(nalData: ByteArray) {
-        output.write(byteArrayOf(0, 0, 0, 1))
-        output.write(nalData)
-        output.flush()
+        input.offerNal(nalData)
     }
 
     override fun grabImage(): Frame? = grabber.grabImage()
 
+    override fun diagnosticsSnapshot(): String = input.diagnosticsSnapshot()
+
     override fun stop() {
-        runCatching { output.close() }
         runCatching { input.close() }
         runCatching { grabber.stop() }
     }
 
     override fun release() {
         runCatching { grabber.release() }
+    }
+}
+
+internal class LowLatencyAnnexBInputStream(
+    private val maxQueuedNals: Int
+) : InputStream() {
+    private data class NalChunk(
+        val nalData: ByteArray,
+        val annexB: ByteArray
+    ) {
+        val nalType: Int = H264ParameterSetGate.nalType(nalData)
+    }
+
+    private val lock = Object()
+    private val queue = ArrayDeque<NalChunk>()
+    private var current: NalChunk? = null
+    private var currentOffset = 0
+    private var closed = false
+    private var offeredCount = 0L
+    private var readCount = 0L
+    private var droppedPredictedCount = 0L
+    private var droppedOverflowCount = 0L
+
+    fun offerNal(nalData: ByteArray) {
+        if (nalData.isEmpty()) return
+        val chunk = NalChunk(
+            nalData = nalData.copyOf(),
+            annexB = START_CODE + nalData
+        )
+        synchronized(lock) {
+            if (closed) return
+            offeredCount += 1
+            if (chunk.isRecoveryNal()) {
+                dropQueuedPredictedFrames()
+            }
+            while (queue.size >= maxQueuedNals.coerceAtLeast(1)) {
+                if (!dropOneQueuedPredictedFrame()) {
+                    queue.removeFirst()
+                    droppedOverflowCount += 1
+                }
+            }
+            queue.addLast(chunk)
+            lock.notifyAll()
+        }
+    }
+
+    override fun read(): Int {
+        val one = ByteArray(1)
+        val read = read(one, 0, 1)
+        return if (read < 0) -1 else one[0].toInt() and 0xFF
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        synchronized(lock) {
+            while (!closed && current == null && queue.isEmpty()) {
+                lock.wait(50L)
+            }
+            if (closed && current == null && queue.isEmpty()) return -1
+            if (current == null) {
+                current = queue.removeFirst()
+                currentOffset = 0
+            }
+            val chunk = current ?: return -1
+            val toCopy = minOf(length, chunk.annexB.size - currentOffset)
+            System.arraycopy(chunk.annexB, currentOffset, buffer, offset, toCopy)
+            currentOffset += toCopy
+            if (currentOffset >= chunk.annexB.size) {
+                current = null
+                currentOffset = 0
+                readCount += 1
+            }
+            return toCopy
+        }
+    }
+
+    override fun close() {
+        synchronized(lock) {
+            closed = true
+            queue.clear()
+            current = null
+            lock.notifyAll()
+        }
+    }
+
+    fun diagnosticsSnapshot(): String = synchronized(lock) {
+        "annexBQueued=${queue.size}, annexBOffered=$offeredCount, annexBRead=$readCount, " +
+            "droppedPredicted=$droppedPredictedCount, droppedOverflow=$droppedOverflowCount"
+    }
+
+    private fun dropQueuedPredictedFrames() {
+        val retained = ArrayDeque<NalChunk>()
+        while (queue.isNotEmpty()) {
+            val candidate = queue.removeFirst()
+            if (candidate.isRecoveryNal()) {
+                retained.addLast(candidate)
+            } else {
+                droppedPredictedCount += 1
+            }
+        }
+        queue.addAll(retained)
+    }
+
+    private fun dropOneQueuedPredictedFrame(): Boolean {
+        val retained = ArrayDeque<NalChunk>()
+        var dropped = false
+        while (queue.isNotEmpty()) {
+            val candidate = queue.removeFirst()
+            if (!dropped && !candidate.isRecoveryNal()) {
+                dropped = true
+                droppedPredictedCount += 1
+            } else {
+                retained.addLast(candidate)
+            }
+        }
+        queue.addAll(retained)
+        return dropped
+    }
+
+    private fun NalChunk.isRecoveryNal(): Boolean {
+        return nalType == H264ParameterSetGate.NAL_TYPE_SPS ||
+            nalType == H264ParameterSetGate.NAL_TYPE_PPS ||
+            nalType == H264ParameterSetGate.NAL_TYPE_IDR
+    }
+
+    private companion object {
+        val START_CODE = byteArrayOf(0, 0, 0, 1)
     }
 }
 
@@ -272,7 +398,8 @@ class DesktopVideoCallEngine internal constructor(
     private var captureThread: Thread? = null
     private var decodeThread: Thread? = null
     private var remoteFeedThread: Thread? = null
-    private var remoteNalQueue: ArrayBlockingQueue<ByteArray>? = null
+    private var remoteDiagnosticsThread: Thread? = null
+    private var remoteNalQueue: ArrayBlockingQueue<List<ByteArray>>? = null
     private val decoderLock = Any()
 
     private val _localPreview = MutableStateFlow<BufferedImage?>(null)
@@ -343,6 +470,7 @@ class DesktopVideoCallEngine internal constructor(
         val capture = captureThread
         val decode = decodeThread
         val feed = remoteFeedThread
+        val diagnostics = remoteDiagnosticsThread
         val recorder = frameRecorder
         val grabber = cameraGrabber
         val decoder = remoteDecoder
@@ -355,6 +483,7 @@ class DesktopVideoCallEngine internal constructor(
         captureThread = null
         decodeThread = null
         remoteFeedThread = null
+        remoteDiagnosticsThread = null
         remoteNalQueue = null
         currentRemoteTarget = null
 
@@ -369,6 +498,7 @@ class DesktopVideoCallEngine internal constructor(
         joinThread(capture)
         joinThread(feed)
         joinThread(decode)
+        joinThread(diagnostics)
 
         hasCamera = false
         _localPreview.value = null
@@ -407,6 +537,9 @@ class DesktopVideoCallEngine internal constructor(
             append(", lastRemoteFeedMs=").append(lastRemoteFeedNanos.get().toMillisString())
             append(", lastRemoteGrabMs=").append(lastRemoteGrabNanos.get().toMillisString())
             append(", lastRemoteFrameConvertMs=").append(lastRemoteFrameConvertNanos.get().toMillisString())
+            remoteDecoder?.diagnosticsSnapshot()?.let { decoder ->
+                append(", decoderInput=").append(decoder)
+            }
             append(", lastError=").append(lastError ?: "none")
         }
     }
@@ -452,18 +585,16 @@ class DesktopVideoCallEngine internal constructor(
                         }
                     }
                 ) ?: return@remoteNalListener
-                nalsToFeed.forEach { nal ->
-                    enqueueRemoteNal(
-                        generation = generation,
-                        decoder = decoder,
-                        nalData = nal,
-                        resetParameterGate = {
-                            synchronized(parameterSetGateLock) {
-                                parameterSetGate.resetAfterDecoderFailure()
-                            }
+                enqueueRemoteNalBatch(
+                    generation = generation,
+                    decoder = decoder,
+                    nals = nalsToFeed,
+                    resetParameterGate = {
+                        synchronized(parameterSetGateLock) {
+                            parameterSetGate.resetAfterDecoderFailure()
                         }
-                    )
-                }
+                    }
+                )
             }
         }
 
@@ -476,7 +607,47 @@ class DesktopVideoCallEngine internal constructor(
 
         videoRtpSession = session
         logInfo("Desktop video RTP bound local=$localPort remote=$remoteIp:$remotePort")
+        startRemoteDiagnosticsLoop(generation)
         return session
+    }
+
+    private fun startRemoteDiagnosticsLoop(generation: Long) {
+        remoteDiagnosticsThread = thread(name = "desktop-video-remote-diagnostics", isDaemon = true) {
+            var lastNalFeedCount = 0L
+            var lastFrameDecodeCount = 0L
+            var lastRtpPackets = 0L
+            var lastLogAt = System.nanoTime()
+            while (running.get() && isGenerationActive(generation)) {
+                Thread.sleep(2_000L)
+                if (!running.get() || !isGenerationActive(generation)) break
+                val now = System.nanoTime()
+                val elapsedSeconds = maxOf(0.001, (now - lastLogAt) / 1_000_000_000.0)
+                val nalFeeds = remoteNalFeedCount.get()
+                val frames = remoteFrameDecodeCount.get()
+                val rtp = videoRtpSession?.diagnosticsSnapshot()
+                val rtpPackets = rtp?.packetsReceived ?: 0L
+                val feedRate = (nalFeeds - lastNalFeedCount) / elapsedSeconds
+                val frameRate = (frames - lastFrameDecodeCount) / elapsedSeconds
+                val packetRate = (rtpPackets - lastRtpPackets) / elapsedSeconds
+                lastNalFeedCount = nalFeeds
+                lastFrameDecodeCount = frames
+                lastRtpPackets = rtpPackets
+                lastLogAt = now
+                logInfo(
+                    "Remote video stats " +
+                        "rtpPackets=$rtpPackets (${packetRate.toOneDecimal()}/s), " +
+                        "fedNals=$nalFeeds (${feedRate.toOneDecimal()}/s), " +
+                        "decodedFrames=$frames (${frameRate.toOneDecimal()}/s), " +
+                        "queueDrops=${remoteNalQueueDropCount.get()}, " +
+                        "lastFeedMs=${lastRemoteFeedNanos.get().toMillisString()}, " +
+                        "lastGrabMs=${lastRemoteGrabNanos.get().toMillisString()}, " +
+                        "lastConvertMs=${lastRemoteFrameConvertNanos.get().toMillisString()}, " +
+                        "rtpLastSeq=${rtp?.lastSequence ?: -1}, " +
+                        "rtpLastNalType=${rtp?.lastNalType ?: -1}, " +
+                        "decoderInput=${remoteDecoder?.diagnosticsSnapshot() ?: "none"}"
+                )
+            }
+        }
     }
 
     private fun startCaptureLoop(generation: Long, rtp: DesktopVideoRtpSession) {
@@ -600,7 +771,7 @@ class DesktopVideoCallEngine internal constructor(
             }
 
             remoteDecoder = decoder
-            val queue = ArrayBlockingQueue<ByteArray>(maxOf(1, dependencies.remoteNalQueueCapacity))
+            val queue = ArrayBlockingQueue<List<ByteArray>>(maxOf(1, dependencies.remoteNalQueueCapacity))
             remoteNalQueue = queue
             startRemoteFeedLoop(generation, decoder, queue, resetParameterGate)
             startDecodeLoop(generation, decoder, resetParameterGate)
@@ -608,63 +779,70 @@ class DesktopVideoCallEngine internal constructor(
         }
     }
 
-    private fun enqueueRemoteNal(
+    private fun enqueueRemoteNalBatch(
         generation: Long,
         decoder: DesktopRemoteVideoDecoder,
-        nalData: ByteArray,
+        nals: List<ByteArray>,
         resetParameterGate: () -> Unit
     ) {
+        if (nals.isEmpty()) return
         if (!isGenerationActive(generation) || remoteDecoder !== decoder) return
         val queue = remoteNalQueue ?: return
-        if (queue.offer(nalData.copyOf())) return
+        val batch = nals.map { it.copyOf() }
+        if (queue.offer(batch)) return
 
         remoteNalQueueDropCount.incrementAndGet()
-        val nalType = H264ParameterSetGate.nalType(nalData)
-        logInfo("Remote decoder feed queue is full (type=$nalType, size=${nalData.size})")
-        if (nalType == H264ParameterSetGate.NAL_TYPE_NON_IDR && dropOneStaleNonIdr(queue)) {
-            if (queue.offer(nalData.copyOf())) {
-                logInfo("Dropped stale non-IDR remote NAL to keep the latest slice")
-                return
-            }
-        }
-
-        if (nalType == H264ParameterSetGate.NAL_TYPE_NON_IDR) {
-            logInfo("Dropping incoming non-IDR remote NAL to avoid adding latency")
+        logInfo("Remote decoder feed queue is full (batchTypes=${batch.describeNalTypes()}, size=${batch.sumOf { it.size }})")
+        if (batch.isRecoveryBatch()) {
+            queue.clear()
+            queue.offer(batch)
+            logInfo("Cleared remote decoder feed queue for recovery batch")
             return
         }
 
-        while (!queue.offer(nalData.copyOf())) {
-            val dropped = queue.poll()
-            if (dropped == null) {
-                logInfo("Dropping remote NAL because decoder feed queue stayed full (type=$nalType)")
-                return
-            }
-            logInfo(
-                "Dropped stale queued remote NAL to preserve recovery NAL " +
-                    "(staleType=${H264ParameterSetGate.nalType(dropped)}, incomingType=$nalType)"
-            )
+        dropOneStalePredictedBatch(queue)
+        if (queue.offer(batch)) {
+            logInfo("Dropped stale predicted remote NAL batch to keep latest slice")
+        } else {
+            logInfo("Dropping incoming predicted remote NAL batch; queue stayed full")
         }
     }
 
-    private fun dropOneStaleNonIdr(queue: ArrayBlockingQueue<ByteArray>): Boolean {
-        val retained = mutableListOf<ByteArray>()
+    private fun List<ByteArray>.isRecoveryBatch(): Boolean {
+        return any { nal ->
+            when (H264ParameterSetGate.nalType(nal)) {
+                H264ParameterSetGate.NAL_TYPE_SPS,
+                H264ParameterSetGate.NAL_TYPE_PPS,
+                H264ParameterSetGate.NAL_TYPE_IDR -> true
+                else -> false
+            }
+        }
+    }
+
+    private fun List<ByteArray>.describeNalTypes(): String {
+        return joinToString(prefix = "[", postfix = "]") { nal ->
+            H264ParameterSetGate.nalType(nal).toString()
+        }
+    }
+
+    private fun dropOneStalePredictedBatch(queue: ArrayBlockingQueue<List<ByteArray>>) {
+        val retained = mutableListOf<List<ByteArray>>()
         var dropped = false
         while (true) {
             val candidate = queue.poll() ?: break
-            if (!dropped && H264ParameterSetGate.nalType(candidate) == H264ParameterSetGate.NAL_TYPE_NON_IDR) {
+            if (!dropped && !candidate.isRecoveryBatch()) {
                 dropped = true
             } else {
                 retained += candidate
             }
         }
         retained.forEach(queue::offer)
-        return dropped
     }
 
     private fun startRemoteFeedLoop(
         generation: Long,
         decoder: DesktopRemoteVideoDecoder,
-        queue: ArrayBlockingQueue<ByteArray>,
+        queue: ArrayBlockingQueue<List<ByteArray>>,
         resetParameterGate: () -> Unit
     ) {
         remoteFeedThread = thread(name = "desktop-video-remote-feed", isDaemon = true) {
@@ -674,8 +852,10 @@ class DesktopVideoCallEngine internal constructor(
                     isGenerationActive(generation) &&
                     remoteDecoder === decoder
                 ) {
-                    val nal = queue.poll(50, TimeUnit.MILLISECONDS) ?: continue
-                    feedRemoteDecoderNal(decoder, nal)
+                    val batch = queue.poll(50, TimeUnit.MILLISECONDS) ?: continue
+                    batch.forEach { nal ->
+                        feedRemoteDecoderNal(decoder, nal)
+                    }
                 }
             } catch (t: Throwable) {
                 if (isGenerationActive(generation)) {
@@ -964,6 +1144,10 @@ class DesktopVideoCallEngine internal constructor(
 
     private fun Long.toMillisString(): String {
         return "%.3f".format(this / 1_000_000.0)
+    }
+
+    private fun Double.toOneDecimal(): String {
+        return "%.1f".format(this)
     }
 
     private class AnnexBOutputStream(

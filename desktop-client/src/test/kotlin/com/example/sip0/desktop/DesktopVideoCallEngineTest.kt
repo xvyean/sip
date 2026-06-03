@@ -47,9 +47,45 @@ class DesktopVideoCallEngineTest {
         val dependencies = DesktopVideoEngineDependencies()
 
         assertTrue(
-            dependencies.remoteNalQueueCapacity in 8..24,
-            "remote NAL queue should absorb short FFmpeg stalls without becoming an unbounded delay buffer"
+            dependencies.remoteNalQueueCapacity in 3..6,
+            "remote NAL queue should stay small so live video drops stale frames instead of building delay"
         )
+    }
+
+    @Test
+    fun `low latency annex b input drops stale predicted nals before recovery`() {
+        val input = LowLatencyAnnexBInputStream(maxQueuedNals = 4)
+        val p1 = byteArrayOf(0x41, 0x01)
+        val p2 = byteArrayOf(0x41, 0x02)
+        val p3 = byteArrayOf(0x41, 0x03)
+        val sps = byteArrayOf(0x67, 0x42)
+        val pps = byteArrayOf(0x68, 0x06)
+        val idr = byteArrayOf(0x65, 0x09)
+
+        input.offerNal(p1)
+        input.offerNal(p2)
+        input.offerNal(p3)
+        input.offerNal(sps)
+        input.offerNal(pps)
+        input.offerNal(idr)
+
+        val stream = buildList {
+            repeat(3) {
+                val bytes = ByteArray(64)
+                val read = input.read(bytes, 0, bytes.size)
+                if (read > 0) {
+                    addAll(bytes.copyOf(read).toList())
+                }
+            }
+        }
+
+        assertFalse(stream.containsSubsequence(p1.toList()))
+        assertFalse(stream.containsSubsequence(p2.toList()))
+        assertFalse(stream.containsSubsequence(p3.toList()))
+        assertTrue(stream.containsSubsequence(sps.toList()))
+        assertTrue(stream.containsSubsequence(pps.toList()))
+        assertTrue(stream.containsSubsequence(idr.toList()))
+        assertTrue(input.diagnosticsSnapshot().contains("droppedPredicted="))
     }
 
     @Test
@@ -481,6 +517,10 @@ class DesktopVideoCallEngineTest {
                 firstDecoder.fedNals.any { it.contentEquals(idr2) },
                 "next IDR should be preserved for recovery"
             )
+            assertTrue(
+                firstDecoder.fedNals.count { H264ParameterSetGate.nalType(it) == H264ParameterSetGate.NAL_TYPE_NON_IDR } < 10,
+                "stale non-IDR frames should be dropped instead of being decoded after a recovery frame"
+            )
         } finally {
             engine.stop()
         }
@@ -709,6 +749,11 @@ class DesktopVideoCallEngineTest {
         val field = javaClass.getDeclaredField(name)
         field.isAccessible = true
         return field.get(this)
+    }
+
+    private fun List<Byte>.containsSubsequence(expected: List<Byte>): Boolean {
+        if (expected.isEmpty()) return true
+        return windowed(expected.size).any { it == expected }
     }
 }
 

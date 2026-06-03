@@ -9,6 +9,20 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
+internal data class VideoEncoderFormatSettings(
+    val mimeType: String,
+    val width: Int,
+    val height: Int,
+    val bitRate: Int,
+    val frameRate: Int,
+    val iFrameIntervalSeconds: Int,
+    val bitRateMode: Int,
+    val profile: Int,
+    val level: Int,
+    val latencyFrames: Int,
+    val priority: Int
+)
+
 class VideoEncoder {
 
     companion object {
@@ -16,10 +30,11 @@ class VideoEncoder {
         const val MIME_TYPE = "video/avc"
         const val WIDTH = 480
         const val HEIGHT = 640
-        const val FPS = 20
-        const val BIT_RATE = 1_200_000
+        const val FPS = 15
+        const val BIT_RATE = 800_000
         const val I_FRAME_INTERVAL = 1
         const val BITRATE_MODE = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
+        internal const val LOW_LATENCY_FRAMES = 0
     }
 
     interface EncoderCallback {
@@ -36,18 +51,7 @@ class VideoEncoder {
     private val invalidNalLogged = AtomicBoolean(false)
 
     fun start(): Surface {
-        val format = MediaFormat.createVideoFormat(MIME_TYPE, WIDTH, HEIGHT).apply {
-            setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
-            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
-            setInteger(
-                MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
-            )
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_INTERVAL)
-            setInteger(MediaFormat.KEY_BITRATE_MODE, BITRATE_MODE)
-            setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
-            setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
-        }
+        val format = createLowLatencyFormat()
 
         val codec = MediaCodec.createEncoderByType(MIME_TYPE)
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -67,6 +71,40 @@ class VideoEncoder {
 
         Log.i(TAG, "VideoEncoder started: ${WIDTH}x${HEIGHT} @ ${FPS}fps, ${BIT_RATE / 1000}kbps")
         return surface
+    }
+
+    internal fun createLowLatencyFormat(): MediaFormat {
+        val settings = lowLatencySettings()
+        return MediaFormat.createVideoFormat(settings.mimeType, settings.width, settings.height).apply {
+            setInteger(MediaFormat.KEY_BIT_RATE, settings.bitRate)
+            setInteger(MediaFormat.KEY_FRAME_RATE, settings.frameRate)
+            setInteger(
+                MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+            )
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, settings.iFrameIntervalSeconds)
+            setInteger(MediaFormat.KEY_BITRATE_MODE, settings.bitRateMode)
+            setInteger(MediaFormat.KEY_PROFILE, settings.profile)
+            setInteger(MediaFormat.KEY_LEVEL, settings.level)
+            setInteger(MediaFormat.KEY_LATENCY, settings.latencyFrames)
+            setInteger(MediaFormat.KEY_PRIORITY, settings.priority)
+        }
+    }
+
+    internal fun lowLatencySettings(): VideoEncoderFormatSettings {
+        return VideoEncoderFormatSettings(
+            mimeType = MIME_TYPE,
+            width = WIDTH,
+            height = HEIGHT,
+            bitRate = BIT_RATE,
+            frameRate = FPS,
+            iFrameIntervalSeconds = I_FRAME_INTERVAL,
+            bitRateMode = BITRATE_MODE,
+            profile = MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline,
+            level = MediaCodecInfo.CodecProfileLevel.AVCLevel31,
+            latencyFrames = LOW_LATENCY_FRAMES,
+            priority = 0
+        )
     }
 
     fun stop() {
