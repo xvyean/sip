@@ -5,7 +5,11 @@ import java.awt.Color
 import java.awt.Font
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.Point
 import java.awt.RenderingHints
+import java.awt.Rectangle
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import javax.swing.JPanel
 import kotlin.math.min
@@ -15,14 +19,17 @@ internal data class DesktopLocalPreviewBounds(
     val width: Int,
     val height: Int,
     val startPadding: Int,
-    val bottomPadding: Int
+    val bottomPadding: Int,
+    val x: Int? = null,
+    val y: Int? = null
 )
 
 internal class DesktopCallVideoImagePanel(
     remoteImage: BufferedImage?,
     localImage: BufferedImage?,
     localPreviewBounds: DesktopLocalPreviewBounds,
-    placeholder: String
+    placeholder: String,
+    private var onLocalPreviewMoved: (Int, Int) -> Unit = { _, _ -> }
 ) : JPanel(BorderLayout()) {
     private var remoteImage: BufferedImage? = remoteImage
     private var localImage: BufferedImage? = localImage
@@ -33,6 +40,7 @@ internal class DesktopCallVideoImagePanel(
         background = Color.BLACK
         isOpaque = true
         isDoubleBuffered = true
+        installLocalPreviewDrag()
     }
 
     fun updateImages(
@@ -54,6 +62,10 @@ internal class DesktopCallVideoImagePanel(
         this.localPreviewBounds = localPreviewBounds
         this.placeholder = placeholder
         return true
+    }
+
+    fun updateLocalPreviewMoveHandler(onLocalPreviewMoved: (Int, Int) -> Unit) {
+        this.onLocalPreviewMoved = onLocalPreviewMoved
     }
 
     override fun paintComponent(graphics: Graphics) {
@@ -88,11 +100,11 @@ internal class DesktopCallVideoImagePanel(
         if (width <= 0 || height <= 0) {
             return
         }
-        val previewWidth = localPreviewBounds.width.coerceIn(1, width)
-        val previewHeight = localPreviewBounds.height.coerceIn(1, height)
-        val x = localPreviewBounds.startPadding.coerceIn(0, (width - previewWidth).coerceAtLeast(0))
-        val y = (height - localPreviewBounds.bottomPadding - previewHeight)
-            .coerceIn(0, (height - previewHeight).coerceAtLeast(0))
+        val rect = localPreviewRect()
+        val x = rect.x
+        val y = rect.y
+        val previewWidth = rect.width
+        val previewHeight = rect.height
 
         graphics.color = Color.BLACK
         graphics.fillRect(x, y, previewWidth, previewHeight)
@@ -102,6 +114,51 @@ internal class DesktopCallVideoImagePanel(
         graphics.color = Color(0xFFEFEFEF.toInt())
         graphics.drawRect(x, y, previewWidth - 1, previewHeight - 1)
     }
+
+    private fun localPreviewRect(): Rectangle {
+        val previewWidth = localPreviewBounds.width.coerceIn(1, width.coerceAtLeast(1))
+        val previewHeight = localPreviewBounds.height.coerceIn(1, height.coerceAtLeast(1))
+        val defaultX = localPreviewBounds.startPadding.coerceIn(0, (width - previewWidth).coerceAtLeast(0))
+        val defaultY = (height - localPreviewBounds.bottomPadding - previewHeight)
+            .coerceIn(0, (height - previewHeight).coerceAtLeast(0))
+        val x = (localPreviewBounds.x ?: defaultX).coerceIn(0, (width - previewWidth).coerceAtLeast(0))
+        val y = (localPreviewBounds.y ?: defaultY).coerceIn(0, (height - previewHeight).coerceAtLeast(0))
+        return Rectangle(x, y, previewWidth, previewHeight)
+    }
+
+    private fun installLocalPreviewDrag() {
+        val adapter = object : MouseAdapter() {
+            private var dragStart: Point? = null
+            private var previewStart: Point? = null
+
+            override fun mousePressed(event: MouseEvent) {
+                val rect = localPreviewRect()
+                if (!rect.contains(event.point)) return
+                dragStart = event.point
+                previewStart = rect.location
+            }
+
+            override fun mouseDragged(event: MouseEvent) {
+                val start = dragStart ?: return
+                val preview = previewStart ?: return
+                val rect = localPreviewRect()
+                val maxX = (width - rect.width).coerceAtLeast(0)
+                val maxY = (height - rect.height).coerceAtLeast(0)
+                val nextX = (preview.x + event.x - start.x).coerceIn(0, maxX)
+                val nextY = (preview.y + event.y - start.y).coerceIn(0, maxY)
+                localPreviewBounds = localPreviewBounds.copy(x = nextX, y = nextY)
+                onLocalPreviewMoved(nextX, nextY)
+                repaint()
+            }
+
+            override fun mouseReleased(event: MouseEvent) {
+                dragStart = null
+                previewStart = null
+            }
+        }
+        addMouseListener(adapter)
+        addMouseMotionListener(adapter)
+    }
 }
 
 internal class DesktopGroupVideoGridPanel(
@@ -109,7 +166,8 @@ internal class DesktopGroupVideoGridPanel(
     remotePlaceholders: Map<String, String> = emptyMap(),
     localImage: BufferedImage?,
     localPreviewBounds: DesktopLocalPreviewBounds,
-    placeholder: String
+    placeholder: String,
+    private var onLocalPreviewMoved: (Int, Int) -> Unit = { _, _ -> }
 ) : JPanel(BorderLayout()) {
     private var remoteImages: Map<String, BufferedImage?> = remoteImages.toMap()
     private var remotePlaceholders: Map<String, String> = remotePlaceholders.toMap()
@@ -121,6 +179,7 @@ internal class DesktopGroupVideoGridPanel(
         background = Color.BLACK
         isOpaque = true
         isDoubleBuffered = true
+        installLocalPreviewDrag()
     }
 
     fun updateImages(
@@ -145,6 +204,10 @@ internal class DesktopGroupVideoGridPanel(
         this.localPreviewBounds = localPreviewBounds
         this.placeholder = placeholder
         return true
+    }
+
+    fun updateLocalPreviewMoveHandler(onLocalPreviewMoved: (Int, Int) -> Unit) {
+        this.onLocalPreviewMoved = onLocalPreviewMoved
     }
 
     override fun paintComponent(graphics: Graphics) {
@@ -201,12 +264,11 @@ internal class DesktopGroupVideoGridPanel(
     }
 
     private fun drawLocalPreview(graphics: Graphics) {
-        val previewWidth = localPreviewBounds.width.coerceIn(1, width)
-        val previewHeight = localPreviewBounds.height.coerceIn(1, height)
-        val x = (width - localPreviewBounds.startPadding - previewWidth)
-            .coerceIn(0, (width - previewWidth).coerceAtLeast(0))
-        val y = (height - localPreviewBounds.bottomPadding - previewHeight)
-            .coerceIn(0, (height - previewHeight).coerceAtLeast(0))
+        val rect = localPreviewRect()
+        val x = rect.x
+        val y = rect.y
+        val previewWidth = rect.width
+        val previewHeight = rect.height
 
         graphics.color = Color.BLACK
         graphics.fillRect(x, y, previewWidth, previewHeight)
@@ -215,6 +277,52 @@ internal class DesktopGroupVideoGridPanel(
         }
         graphics.color = Color(0xFFEFEFEF.toInt())
         graphics.drawRect(x, y, previewWidth - 1, previewHeight - 1)
+    }
+
+    private fun localPreviewRect(): Rectangle {
+        val previewWidth = localPreviewBounds.width.coerceIn(1, width.coerceAtLeast(1))
+        val previewHeight = localPreviewBounds.height.coerceIn(1, height.coerceAtLeast(1))
+        val defaultX = (width - localPreviewBounds.startPadding - previewWidth)
+            .coerceIn(0, (width - previewWidth).coerceAtLeast(0))
+        val defaultY = (height - localPreviewBounds.bottomPadding - previewHeight)
+            .coerceIn(0, (height - previewHeight).coerceAtLeast(0))
+        val x = (localPreviewBounds.x ?: defaultX).coerceIn(0, (width - previewWidth).coerceAtLeast(0))
+        val y = (localPreviewBounds.y ?: defaultY).coerceIn(0, (height - previewHeight).coerceAtLeast(0))
+        return Rectangle(x, y, previewWidth, previewHeight)
+    }
+
+    private fun installLocalPreviewDrag() {
+        val adapter = object : MouseAdapter() {
+            private var dragStart: Point? = null
+            private var previewStart: Point? = null
+
+            override fun mousePressed(event: MouseEvent) {
+                val rect = localPreviewRect()
+                if (!rect.contains(event.point)) return
+                dragStart = event.point
+                previewStart = rect.location
+            }
+
+            override fun mouseDragged(event: MouseEvent) {
+                val start = dragStart ?: return
+                val preview = previewStart ?: return
+                val rect = localPreviewRect()
+                val maxX = (width - rect.width).coerceAtLeast(0)
+                val maxY = (height - rect.height).coerceAtLeast(0)
+                val nextX = (preview.x + event.x - start.x).coerceIn(0, maxX)
+                val nextY = (preview.y + event.y - start.y).coerceIn(0, maxY)
+                localPreviewBounds = localPreviewBounds.copy(x = nextX, y = nextY)
+                onLocalPreviewMoved(nextX, nextY)
+                repaint()
+            }
+
+            override fun mouseReleased(event: MouseEvent) {
+                dragStart = null
+                previewStart = null
+            }
+        }
+        addMouseListener(adapter)
+        addMouseMotionListener(adapter)
     }
 }
 

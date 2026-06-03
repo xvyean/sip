@@ -14,10 +14,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,12 +61,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -133,8 +142,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import com.example.sip0.ui.AvatarCircle
+import com.example.sip0.ui.PipCorner
+import com.example.sip0.ui.PipPoint
+import com.example.sip0.ui.PipSafeArea
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.example.sip0.ui.pipOffsetForCorner
+import kotlin.math.roundToInt
 
 private const val ROUTE_DIAL = "dial"
 private const val ROUTE_CONVERSATIONS = "conversations"
@@ -1238,22 +1252,10 @@ private fun GroupCallFullscreenVideoRoom(
             )
         }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 92.dp, end = 12.dp)
-                .width(82.dp)
-                .height(112.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color.Black)
-                .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-        ) {
-            VideoSurface(
-                modifier = Modifier.fillMaxSize(),
-                onSurfaceAvailable = onLocalPreviewSurfaceAvailable,
-                onSurfaceDestroyed = onLocalPreviewSurfaceDestroyed
-            )
-        }
+        GroupCallLocalPreviewPip(
+            onLocalPreviewSurfaceAvailable = onLocalPreviewSurfaceAvailable,
+            onLocalPreviewSurfaceDestroyed = onLocalPreviewSurfaceDestroyed
+        )
 
         Row(
             modifier = Modifier
@@ -1328,6 +1330,109 @@ private fun GroupCallRoundControlButton(
             tint = iconColor
         )
     }
+}
+
+@Composable
+private fun GroupCallLocalPreviewPip(
+    onLocalPreviewSurfaceAvailable: (Surface) -> Unit,
+    onLocalPreviewSurfaceDestroyed: () -> Unit
+) {
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var pipSize by remember { mutableStateOf(IntSize.Zero) }
+    var pipPoint by remember { mutableStateOf<PipPoint?>(null) }
+    var isDragging by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val safeArea = with(density) {
+        PipSafeArea(
+            start = 12.dp.roundToPx(),
+            top = 92.dp.roundToPx(),
+            end = 12.dp.roundToPx(),
+            bottom = 104.dp.roundToPx()
+        )
+    }
+    val defaultPip = if (containerSize != IntSize.Zero && pipSize != IntSize.Zero) {
+        pipOffsetForCorner(
+            corner = PipCorner.TopEnd,
+            containerWidth = containerSize.width,
+            containerHeight = containerSize.height,
+            pipWidth = pipSize.width,
+            pipHeight = pipSize.height,
+            safeArea = safeArea
+        )
+    } else {
+        PipPoint(safeArea.end, safeArea.top)
+    }
+    val visiblePip = coerceGroupPipPoint(
+        point = pipPoint ?: defaultPip,
+        containerSize = containerSize,
+        pipSize = pipSize,
+        safeArea = safeArea
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { containerSize = it }
+            .zIndex(2f)
+    ) {
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(visiblePip.x, visiblePip.y) }
+                .width(82.dp)
+                .height(112.dp)
+                .onSizeChanged { pipSize = it }
+                .shadow(if (isDragging) 12.dp else 4.dp, RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black)
+                .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                .pointerInput(containerSize, pipSize) {
+                    detectDragGestures(
+                        onDragStart = {
+                            isDragging = true
+                            pipPoint = visiblePip
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            val current = pipPoint ?: visiblePip
+                            pipPoint = coerceGroupPipPoint(
+                                point = PipPoint(
+                                    x = current.x + dragAmount.x.roundToInt(),
+                                    y = current.y + dragAmount.y.roundToInt()
+                                ),
+                                containerSize = containerSize,
+                                pipSize = pipSize,
+                                safeArea = safeArea
+                            )
+                        },
+                        onDragEnd = { isDragging = false },
+                        onDragCancel = { isDragging = false }
+                    )
+                }
+        ) {
+            VideoSurface(
+                modifier = Modifier.fillMaxSize(),
+                onSurfaceAvailable = onLocalPreviewSurfaceAvailable,
+                onSurfaceDestroyed = onLocalPreviewSurfaceDestroyed
+            )
+        }
+    }
+}
+
+private fun coerceGroupPipPoint(
+    point: PipPoint,
+    containerSize: IntSize,
+    pipSize: IntSize,
+    safeArea: PipSafeArea
+): PipPoint {
+    if (containerSize == IntSize.Zero || pipSize == IntSize.Zero) return point
+    val minX = safeArea.start.coerceAtLeast(0)
+    val minY = safeArea.top.coerceAtLeast(0)
+    val maxX = (containerSize.width - pipSize.width - safeArea.end).coerceAtLeast(minX)
+    val maxY = (containerSize.height - pipSize.height - safeArea.bottom).coerceAtLeast(minY)
+    return PipPoint(
+        x = point.x.coerceIn(minX, maxX),
+        y = point.y.coerceIn(minY, maxY)
+    )
 }
 
 @Composable

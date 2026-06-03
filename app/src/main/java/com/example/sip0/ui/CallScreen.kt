@@ -669,8 +669,7 @@ private fun LocalPreviewPip(
     onRevealControls: () -> Unit
 ) {
     var pipSize by remember { mutableStateOf(IntSize.Zero) }
-    var pipCorner by remember { mutableStateOf(PipCorner.TopEnd) }
-    var pipDragOffset by remember { mutableStateOf<PipPoint?>(null) }
+    var pipPoint by remember { mutableStateOf<PipPoint?>(null) }
     var isDragging by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val safeArea = with(density) {
@@ -681,9 +680,9 @@ private fun LocalPreviewPip(
             bottom = if (controlsVisible) 180.dp.roundToPx() else 40.dp.roundToPx()
         )
     }
-    val snappedPip = if (containerSize != IntSize.Zero && pipSize != IntSize.Zero) {
+    val defaultPip = if (containerSize != IntSize.Zero && pipSize != IntSize.Zero) {
         pipOffsetForCorner(
-            corner = pipCorner,
+            corner = PipCorner.TopEnd,
             containerWidth = containerSize.width,
             containerHeight = containerSize.height,
             pipWidth = pipSize.width,
@@ -693,7 +692,17 @@ private fun LocalPreviewPip(
     } else {
         PipPoint(safeArea.end, safeArea.top)
     }
-    val pipPoint = pipDragOffset ?: snappedPip
+    val visiblePip = coercePipPoint(
+        point = pipPoint ?: defaultPip,
+        containerSize = containerSize,
+        pipSize = pipSize,
+        safeArea = safeArea
+    )
+    LaunchedEffect(containerSize, pipSize, safeArea) {
+        if (pipPoint != null) {
+            pipPoint = visiblePip
+        }
+    }
     val pipElevation by animateDpAsState(
         targetValue = if (isDragging) 12.dp else 4.dp,
         label = "pipElevation"
@@ -701,7 +710,7 @@ private fun LocalPreviewPip(
 
     Box(
         modifier = Modifier
-            .offset { IntOffset(pipPoint.x, pipPoint.y) }
+            .offset { IntOffset(visiblePip.x, visiblePip.y) }
             .width(108.dp)
             .height(148.dp)
             .onSizeChanged { pipSize = it }
@@ -710,50 +719,32 @@ private fun LocalPreviewPip(
             .clip(RoundedCornerShape(16.dp))
             .background(Color.Black)
             .border(1.5.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
-            .pointerInput(containerSize, pipSize, controlsVisible, pipCorner) {
+            .pointerInput(containerSize, pipSize, controlsVisible) {
                 detectDragGestures(
                     onDragStart = {
                         isDragging = true
                         onDragStateChanged(true)
                         onRevealControls()
-                        pipDragOffset = pipOffsetForCorner(
-                            corner = pipCorner,
-                            containerWidth = containerSize.width,
-                            containerHeight = containerSize.height,
-                            pipWidth = pipSize.width,
-                            pipHeight = pipSize.height,
-                            safeArea = safeArea
-                        )
+                        pipPoint = visiblePip
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        val current = pipDragOffset ?: snappedPip
-                        val maxX = (containerSize.width - pipSize.width - safeArea.end)
-                            .coerceAtLeast(safeArea.start)
-                        val maxY = (containerSize.height - safeArea.bottom - pipSize.height)
-                            .coerceAtLeast(safeArea.top)
-                        pipDragOffset = PipPoint(
-                            x = (current.x + dragAmount.x.roundToInt()).coerceIn(safeArea.start, maxX),
-                            y = (current.y + dragAmount.y.roundToInt()).coerceIn(safeArea.top, maxY)
+                        val current = pipPoint ?: visiblePip
+                        pipPoint = coercePipPoint(
+                            point = PipPoint(
+                                x = current.x + dragAmount.x.roundToInt(),
+                                y = current.y + dragAmount.y.roundToInt()
+                            ),
+                            containerSize = containerSize,
+                            pipSize = pipSize,
+                            safeArea = safeArea
                         )
                     },
                     onDragEnd = {
-                        val current = pipDragOffset ?: snappedPip
-                        pipCorner = nearestPipCorner(
-                            draggedX = current.x,
-                            draggedY = current.y,
-                            containerWidth = containerSize.width,
-                            containerHeight = containerSize.height,
-                            pipWidth = pipSize.width,
-                            pipHeight = pipSize.height,
-                            safeArea = safeArea
-                        )
-                        pipDragOffset = null
                         isDragging = false
                         onDragStateChanged(false)
                     },
                     onDragCancel = {
-                        pipDragOffset = null
                         isDragging = false
                         onDragStateChanged(false)
                     }
@@ -776,4 +767,21 @@ private fun LocalPreviewPip(
             }
         }
     }
+}
+
+private fun coercePipPoint(
+    point: PipPoint,
+    containerSize: IntSize,
+    pipSize: IntSize,
+    safeArea: PipSafeArea
+): PipPoint {
+    if (containerSize == IntSize.Zero || pipSize == IntSize.Zero) return point
+    val minX = safeArea.start.coerceAtLeast(0)
+    val minY = safeArea.top.coerceAtLeast(0)
+    val maxX = (containerSize.width - pipSize.width - safeArea.end).coerceAtLeast(minX)
+    val maxY = (containerSize.height - pipSize.height - safeArea.bottom).coerceAtLeast(minY)
+    return PipPoint(
+        x = point.x.coerceIn(minX, maxX),
+        y = point.y.coerceIn(minY, maxY)
+    )
 }

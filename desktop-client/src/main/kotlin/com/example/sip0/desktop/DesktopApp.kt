@@ -1894,13 +1894,16 @@ private fun DesktopGroupCallPanel(
 
         val localPreview by localPreviewFlow.collectAsState()
         val remotePreviews by remotePreviewsFlow.collectAsState()
+        var localPreviewPosition by remember(session.callId) { mutableStateOf<Pair<Int, Int>?>(null) }
         val density = LocalDensity.current
         val localPreviewBounds = with(density) {
             DesktopLocalPreviewBounds(
                 width = 120.dp.roundToPx(),
                 height = 156.dp.roundToPx(),
                 startPadding = 18.dp.roundToPx(),
-                bottomPadding = 92.dp.roundToPx()
+                bottomPadding = 92.dp.roundToPx(),
+                x = localPreviewPosition?.first,
+                y = localPreviewPosition?.second
             )
         }
 
@@ -1934,7 +1937,8 @@ private fun DesktopGroupCallPanel(
             localImage = localPreview,
             localPreviewBounds = localPreviewBounds,
             modifier = Modifier.fillMaxSize(),
-            placeholder = groupVideoPlaceholder(state)
+            placeholder = groupVideoPlaceholder(state),
+            onLocalPreviewMoved = { x, y -> localPreviewPosition = x to y }
         )
 
         Column(
@@ -1990,16 +1994,7 @@ private fun DesktopGroupCallPanel(
                 enabled = true,
                 onClick = onMinimize
             )
-            Box(
-                modifier = Modifier
-                    .size(54.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFE53935))
-                    .clickable(onClick = onLeave),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.CallEnd, contentDescription = "退出", tint = Color.White)
-            }
+            DesktopCallEndControl(label = "退出", enabled = true, onClick = onLeave)
         }
     }
 }
@@ -2061,7 +2056,8 @@ private fun DesktopGroupVideoPanel(
     localImage: BufferedImage?,
     localPreviewBounds: DesktopLocalPreviewBounds,
     modifier: Modifier,
-    placeholder: String
+    placeholder: String,
+    onLocalPreviewMoved: (Int, Int) -> Unit
 ) {
     SwingPanel(
         modifier = modifier.background(Color.Black),
@@ -2071,10 +2067,12 @@ private fun DesktopGroupVideoPanel(
                 remotePlaceholders = remotePlaceholders,
                 localImage = localImage,
                 localPreviewBounds = localPreviewBounds,
-                placeholder = placeholder
+                placeholder = placeholder,
+                onLocalPreviewMoved = onLocalPreviewMoved
             )
         },
         update = { panel ->
+            panel.updateLocalPreviewMoveHandler(onLocalPreviewMoved)
             if (panel.updateImages(remoteImages, remotePlaceholders, localImage, localPreviewBounds, placeholder)) {
                 panel.repaint()
             }
@@ -2099,6 +2097,7 @@ private fun CallScreen(
         if (state.videoEnabled && state.isInCall) {
             val localPreview by localPreviewFlow.collectAsState()
             val remotePreview by remotePreviewFlow.collectAsState()
+            var localPreviewPosition by remember(state.isInCall, state.remoteUser) { mutableStateOf<Pair<Int, Int>?>(null) }
             val videoPlaceholder = when {
                 !state.videoErrorMessage.isNullOrBlank() -> "视频失败"
                 state.videoStarting -> "视频启动中"
@@ -2111,7 +2110,9 @@ private fun CallScreen(
                     width = 110.dp.roundToPx(),
                     height = 146.dp.roundToPx(),
                     startPadding = 16.dp.roundToPx(),
-                    bottomPadding = 16.dp.roundToPx()
+                    bottomPadding = 16.dp.roundToPx(),
+                    x = localPreviewPosition?.first,
+                    y = localPreviewPosition?.second
                 )
             }
 
@@ -2121,7 +2122,8 @@ private fun CallScreen(
                     localImage = localPreview,
                     localPreviewBounds = localPreviewBounds,
                     modifier = Modifier.fillMaxSize(),
-                    placeholder = videoPlaceholder
+                    placeholder = videoPlaceholder,
+                    onLocalPreviewMoved = { x, y -> localPreviewPosition = x to y }
                 )
                 Column(
                     modifier = Modifier
@@ -2265,16 +2267,28 @@ private fun DesktopCallControls(
             enabled = isInCall,
             onClick = onToggleMute
         )
+        DesktopCallEndControl(label = "挂断", enabled = isInCall, onClick = onHangup)
+    }
+}
+
+@Composable
+private fun DesktopCallEndControl(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = Modifier
                 .size(54.dp)
                 .clip(CircleShape)
-                .background(Color(0xFFE53935))
-                .clickable(enabled = isInCall, onClick = onHangup),
+                .background(if (enabled) Color(0xFFE53935) else Color.White.copy(alpha = 0.08f))
+                .clickable(enabled = enabled, onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Default.CallEnd, contentDescription = "挂断", tint = Color.White)
+            Icon(Icons.Default.CallEnd, contentDescription = label, tint = Color.White)
         }
+        Text(label, color = Color.White.copy(alpha = 0.88f), style = MaterialTheme.typography.caption)
     }
 }
 
@@ -2313,7 +2327,8 @@ private fun DesktopCallVideoPanel(
     localImage: BufferedImage?,
     localPreviewBounds: DesktopLocalPreviewBounds,
     modifier: Modifier,
-    placeholder: String
+    placeholder: String,
+    onLocalPreviewMoved: (Int, Int) -> Unit
 ) {
     SwingPanel(
         modifier = modifier.background(Color.Black),
@@ -2322,10 +2337,12 @@ private fun DesktopCallVideoPanel(
                 remoteImage = remoteImage,
                 localImage = localImage,
                 localPreviewBounds = localPreviewBounds,
-                placeholder = placeholder
+                placeholder = placeholder,
+                onLocalPreviewMoved = onLocalPreviewMoved
             )
         },
         update = { panel ->
+            panel.updateLocalPreviewMoveHandler(onLocalPreviewMoved)
             if (panel.updateImages(remoteImage, localImage, localPreviewBounds, placeholder)) {
                 panel.repaint()
             }
