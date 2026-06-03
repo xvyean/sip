@@ -49,6 +49,10 @@ internal object CameraOrientationPolicy {
     }
 }
 
+internal object CameraCaptureTemplatePolicy {
+    fun videoCallTemplate(): Int = CameraDevice.TEMPLATE_PREVIEW
+}
+
 class CameraEngine(private val context: Context) {
 
     companion object {
@@ -105,6 +109,10 @@ class CameraEngine(private val context: Context) {
             Log.w(TAG, "Camera already running")
             return
         }
+        Log.i(
+            TAG,
+            "Starting camera previewSurface=${previewSurface != null} previewValid=${previewSurface?.isValid} targetValid=${targetSurface.isValid}"
+        )
 
         val thread = HandlerThread("camera-thread").also { it.start() }
         val runtime = CameraRuntime(thread, Handler(thread.looper))
@@ -213,7 +221,10 @@ class CameraEngine(private val context: Context) {
     fun attachPreviewSurface(previewSurface: Surface, targetSurface: Surface) {
         val camera = cameraDevice ?: return
         if (!isRunning) return
-        Log.i(TAG, "Reconfiguring capture session to attach preview surface")
+        Log.i(
+            TAG,
+            "Reconfiguring capture session to attach preview surface previewValid=${previewSurface.isValid} targetValid=${targetSurface.isValid}"
+        )
         try {
             captureSession?.stopRepeating()
         } catch (_: Exception) {
@@ -237,6 +248,10 @@ class CameraEngine(private val context: Context) {
         captureSessionGeneration = generation
         val surfaces = mutableListOf(targetSurface)
         previewSurface?.let { surfaces.add(it) }
+        Log.i(
+            TAG,
+            "Creating capture session generation=$generation surfaces=${surfaces.size} hasPreview=${previewSurface != null}"
+        )
 
         camera.createCaptureSession(surfaces, object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(session: CameraCaptureSession) {
@@ -250,7 +265,8 @@ class CameraEngine(private val context: Context) {
                 }
                 captureSession = session
 
-                val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                val template = CameraCaptureTemplatePolicy.videoCallTemplate()
+                val builder = camera.createCaptureRequest(template).apply {
                     addTarget(targetSurface)
                     previewSurface?.let { addTarget(it) }
                     set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(VIDEO_FPS, VIDEO_FPS))
@@ -270,7 +286,10 @@ class CameraEngine(private val context: Context) {
                         return
                     }
                     session.setRepeatingRequest(builder.build(), null, runtime.handler)
-                    Log.i(TAG, "Camera capture session started")
+                    Log.i(
+                        TAG,
+                        "Camera capture session started generation=$generation template=$template hasPreview=${previewSurface != null}"
+                    )
                     listener?.onCameraOpened()
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to start camera repeating request", e)

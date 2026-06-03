@@ -2,6 +2,7 @@ package com.example.sip0.ui
 
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
+import android.util.Log
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.runtime.Composable
@@ -14,6 +15,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.sip0.media.VideoEncoder
+
+internal data class VideoSurfaceBufferSize(
+    val width: Int,
+    val height: Int
+)
+
+internal object VideoSurfaceBufferPolicy {
+    fun defaultBufferSize(
+        contentWidth: Int,
+        contentHeight: Int,
+        viewWidth: Int = contentWidth,
+        viewHeight: Int = contentHeight
+    ): VideoSurfaceBufferSize {
+        return if (contentWidth > 0 && contentHeight > 0) {
+            VideoSurfaceBufferSize(contentWidth, contentHeight)
+        } else {
+            VideoSurfaceBufferSize(viewWidth.coerceAtLeast(1), viewHeight.coerceAtLeast(1))
+        }
+    }
+}
 
 /**
  * Compose wrapper around a TextureView used for local preview and remote video playback.
@@ -28,6 +49,7 @@ fun VideoSurface(
     onSurfaceAvailable: (Surface) -> Unit,
     onSurfaceDestroyed: () -> Unit = {}
 ) {
+    val tag = "VideoSurface"
     val context = LocalContext.current
     var surfaceRef by remember { mutableStateOf<Surface?>(null) }
 
@@ -41,6 +63,17 @@ fun VideoSurface(
                         width: Int,
                         height: Int
                     ) {
+                        val bufferSize = VideoSurfaceBufferPolicy.defaultBufferSize(
+                            contentWidth = contentWidth,
+                            contentHeight = contentHeight,
+                            viewWidth = width,
+                            viewHeight = height
+                        )
+                        surfaceTexture.setDefaultBufferSize(bufferSize.width, bufferSize.height)
+                        Log.i(
+                            tag,
+                            "Surface available view=${width}x$height buffer=${bufferSize.width}x${bufferSize.height} rotation=$rotationDegrees"
+                        )
                         applyVideoTransform(
                             textureView = textureView,
                             viewWidth = width,
@@ -59,6 +92,17 @@ fun VideoSurface(
                         width: Int,
                         height: Int
                     ) {
+                        val bufferSize = VideoSurfaceBufferPolicy.defaultBufferSize(
+                            contentWidth = contentWidth,
+                            contentHeight = contentHeight,
+                            viewWidth = width,
+                            viewHeight = height
+                        )
+                        surfaceTexture.setDefaultBufferSize(bufferSize.width, bufferSize.height)
+                        Log.i(
+                            tag,
+                            "Surface size changed view=${width}x$height buffer=${bufferSize.width}x${bufferSize.height} rotation=$rotationDegrees"
+                        )
                         applyVideoTransform(
                             textureView = textureView,
                             viewWidth = width,
@@ -70,6 +114,7 @@ fun VideoSurface(
                     }
 
                     override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+                        Log.i(tag, "Surface destroyed")
                         surfaceRef?.release()
                         surfaceRef = null
                         onSurfaceDestroyed()

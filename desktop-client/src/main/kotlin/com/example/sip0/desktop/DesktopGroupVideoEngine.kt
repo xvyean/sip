@@ -19,6 +19,10 @@ import kotlin.concurrent.thread
 internal class DesktopGroupVideoEngine(
     private val dependencies: DesktopVideoEngineDependencies = DesktopVideoEngineDependencies()
 ) {
+    private companion object {
+        const val DEFAULT_REMOTE_PREVIEW_INTERVAL_MS = 40L
+    }
+
     private data class RemotePipeline(
         val userId: String,
         val decoder: DesktopRemoteVideoDecoder,
@@ -311,7 +315,7 @@ internal class DesktopGroupVideoEngine(
             queue = ArrayBlockingQueue(maxOf(1, dependencies.remoteNalQueueCapacity)),
             converter = Java2DFrameConverter(),
             gate = H264ParameterSetGate(),
-            previewThrottle = PreviewFrameThrottle(dependencies.remotePreviewFrameIntervalMs)
+            previewThrottle = PreviewFrameThrottle(groupRemotePreviewIntervalMs())
         )
         pipelines[userId] = pipeline
         _remotePreviews.value = _remotePreviews.value.toMutableMap().apply { putIfAbsent(userId, null) }
@@ -338,6 +342,7 @@ internal class DesktopGroupVideoEngine(
                     pipeline.decodeCount.incrementAndGet()
                     if (pipeline.previewThrottle.shouldEmit()) {
                         val image = frame.toBufferedImage(pipeline.converter)
+                        DesktopVideoTelemetryRegistry.groupRemote.markPublished(image)
                         _remotePreviews.value = _remotePreviews.value.toMutableMap().apply {
                             put(userId, image)
                         }
@@ -435,6 +440,14 @@ internal class DesktopGroupVideoEngine(
 
     private fun logInfo(message: String) {
         println("DesktopGroupVideoEngine: $message")
+    }
+
+    private fun groupRemotePreviewIntervalMs(): Long {
+        return if (dependencies.remotePreviewFrameIntervalMs <= 0L) {
+            DEFAULT_REMOTE_PREVIEW_INTERVAL_MS
+        } else {
+            dependencies.remotePreviewFrameIntervalMs
+        }
     }
 
     private fun joinThread(thread: Thread?) {

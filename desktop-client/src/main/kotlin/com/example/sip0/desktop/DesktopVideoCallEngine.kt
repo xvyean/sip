@@ -48,7 +48,7 @@ internal data class DesktopVideoEngineDependencies(
     val recorderStartTimeoutMs: Long = 15_000L,
     val remoteNalQueueCapacity: Int = 4,
     val previewFrameIntervalMs: Long = 100L,
-    val remotePreviewFrameIntervalMs: Long = 40L
+    val remotePreviewFrameIntervalMs: Long = 0L
 )
 
 internal interface DesktopVideoRtpSession {
@@ -214,10 +214,31 @@ internal class FfmpegDesktopRemoteVideoDecoder : DesktopRemoteVideoDecoder {
         imageWidth = DesktopVideoCallEngine.WIDTH
         imageHeight = DesktopVideoCallEngine.HEIGHT
         frameRate = DesktopVideoCallEngine.FPS
-        setOption("fflags", "nobuffer")
-        setOption("flags", "low_delay")
-        setOption("probesize", "32768")
-        setOption("analyzeduration", "0")
+        lowLatencyOptions().forEach { (key, value) ->
+            setOption(key, value)
+        }
+        lowLatencyVideoOptions().forEach { (key, value) ->
+            setVideoOption(key, value)
+        }
+    }
+
+    companion object {
+        fun lowLatencyOptions(): Map<String, String> = linkedMapOf(
+            "fflags" to "nobuffer",
+            "flags" to "low_delay",
+            "probesize" to "32768",
+            "analyzeduration" to "0",
+            "reorder_queue_size" to "0",
+            "max_delay" to "0",
+            "sync" to "0"
+        )
+
+        fun lowLatencyVideoOptions(): Map<String, String> = linkedMapOf(
+            "flags" to "low_delay",
+            "flags2" to "fast",
+            "threads" to "1",
+            "thread_type" to "slice"
+        )
     }
 
     override fun start() {
@@ -239,6 +260,53 @@ internal class FfmpegDesktopRemoteVideoDecoder : DesktopRemoteVideoDecoder {
 
     override fun release() {
         runCatching { grabber.release() }
+    }
+}
+
+internal data class RemoteVideoStatsSnapshot(
+    val rtpPackets: Long,
+    val packetRate: Double,
+    val fedNals: Long,
+    val inputFps: Double,
+    val decodedFrames: Long,
+    val decodeFps: Double,
+    val queueDrops: Long,
+    val lastFeedMs: String,
+    val lastGrabMs: String,
+    val lastConvertMs: String,
+    val rtpLastSeq: Int,
+    val rtpLastNalType: Int,
+    val rtpArrivalSkewMs: String,
+    val decoderInput: String
+) {
+    fun toLogLine(): String {
+        return "Remote video stats " +
+            "rtpPackets=$rtpPackets (${packetRate.toOneDecimal()}/s), " +
+            "fedNals=$fedNals, " +
+            "inputFps=${inputFps.toOneDecimal()}/s, " +
+            "decodedFrames=$decodedFrames, " +
+            "decodeFps=${decodeFps.toOneDecimal()}/s, " +
+            "decodeBacklog=${decodeBacklog()}, " +
+            "queueDrops=$queueDrops, " +
+            "lastFeedMs=$lastFeedMs, " +
+            "lastGrabMs=$lastGrabMs, " +
+            "lastConvertMs=$lastConvertMs, " +
+            "rtpLastSeq=$rtpLastSeq, " +
+            "rtpLastNalType=$rtpLastNalType, " +
+            "rtpArrivalSkewMs=$rtpArrivalSkewMs, " +
+            "decoderInput=$decoderInput"
+    }
+
+    private fun decodeBacklog(): String {
+        return when {
+            inputFps <= 0.0 -> "waiting-input"
+            decodeFps < inputFps * 0.75 -> "decoder-behind"
+            else -> "keeping-up"
+        }
+    }
+
+    private fun Double.toOneDecimal(): String {
+        return "%.1f".format(this)
     }
 }
 
@@ -634,17 +702,22 @@ class DesktopVideoCallEngine internal constructor(
                 lastRtpPackets = rtpPackets
                 lastLogAt = now
                 logInfo(
-                    "Remote video stats " +
-                        "rtpPackets=$rtpPackets (${packetRate.toOneDecimal()}/s), " +
-                        "fedNals=$nalFeeds (${feedRate.toOneDecimal()}/s), " +
-                        "decodedFrames=$frames (${frameRate.toOneDecimal()}/s), " +
-                        "queueDrops=${remoteNalQueueDropCount.get()}, " +
-                        "lastFeedMs=${lastRemoteFeedNanos.get().toMillisString()}, " +
-                        "lastGrabMs=${lastRemoteGrabNanos.get().toMillisString()}, " +
-                        "lastConvertMs=${lastRemoteFrameConvertNanos.get().toMillisString()}, " +
-                        "rtpLastSeq=${rtp?.lastSequence ?: -1}, " +
-                        "rtpLastNalType=${rtp?.lastNalType ?: -1}, " +
-                        "decoderInput=${remoteDecoder?.diagnosticsSnapshot() ?: "none"}"
+                    RemoteVideoStatsSnapshot(
+                        rtpPackets = rtpPackets,
+                        packetRate = packetRate,
+                        fedNals = nalFeeds,
+                        inputFps = feedRate,
+                        decodedFrames = frames,
+                        decodeFps = frameRate,
+                        queueDrops = remoteNalQueueDropCount.get(),
+                        lastFeedMs = lastRemoteFeedNanos.get().toMillisString(),
+                        lastGrabMs = lastRemoteGrabNanos.get().toMillisString(),
+                        lastConvertMs = lastRemoteFrameConvertNanos.get().toMillisString(),
+                        rtpLastSeq = rtp?.lastSequence ?: -1,
+                        rtpLastNalType = rtp?.lastNalType ?: -1,
+                        rtpArrivalSkewMs = (rtp?.rtpArrivalSkewMs ?: 0.0).toMillisString(),
+                        decoderInput = remoteDecoder?.diagnosticsSnapshot() ?: "none"
+                    ).toLogLine()
                 )
             }
         }
@@ -899,8 +972,10 @@ class DesktopVideoCallEngine internal constructor(
                     remoteFrameDecodeCount.incrementAndGet()
                     if (remotePreviewThrottle.shouldEmit()) {
                         val convertStartedAt = System.nanoTime()
-                        _remotePreview.value = frame.toBufferedImage(remoteFrameConverter)
+                        val image = frame.toBufferedImage(remoteFrameConverter)
                         lastRemoteFrameConvertNanos.set(System.nanoTime() - convertStartedAt)
+                        DesktopVideoTelemetryRegistry.callRemote.markPublished(image)
+                        _remotePreview.value = image
                     }
                     if (firstRemoteFrameEmitted.compareAndSet(false, true)) {
                         logInfo("First remote video frame decoded")
@@ -1148,6 +1223,10 @@ class DesktopVideoCallEngine internal constructor(
 
     private fun Double.toOneDecimal(): String {
         return "%.1f".format(this)
+    }
+
+    private fun Double.toMillisString(): String {
+        return "%.3f".format(this)
     }
 
     private class AnnexBOutputStream(

@@ -25,6 +25,10 @@ data class VideoRtpDiagnostics(
     val lastPacketSize: Int = 0,
     val lastSequence: Int = -1,
     val lastRtpTimestamp: Long = 0,
+    val firstRtpTimestamp: Long = 0,
+    val rtpArrivalElapsedMs: Double = 0.0,
+    val rtpMediaElapsedMs: Double = 0.0,
+    val rtpArrivalSkewMs: Double = 0.0,
     val lastNalType: Int = -1,
     val lastNalSize: Int = 0
 )
@@ -69,6 +73,7 @@ class VideoRtpSession(
     private var fuaAssembly: FuaAssembly? = null
     private val diagnosticsLock = Any()
     private var diagnostics = VideoRtpDiagnostics()
+    private var firstPacketArrivalNanos = 0L
 
     fun start(remoteIp: String, remotePort: Int) {
         this.remoteAddress = InetAddress.getByName(remoteIp)
@@ -416,7 +421,14 @@ class VideoRtpSession(
         packetSize: Int,
         source: String?
     ) {
+        val arrivalNanos = System.nanoTime()
         incrementDiagnostics {
+            val firstTimestamp = if (firstRtpTimestamp == 0L) rtpTimestamp else firstRtpTimestamp
+            if (firstPacketArrivalNanos == 0L) {
+                firstPacketArrivalNanos = arrivalNanos
+            }
+            val arrivalElapsedMs = (arrivalNanos - firstPacketArrivalNanos) / 1_000_000.0
+            val mediaElapsedMs = rtpTimestampDelta(firstTimestamp, rtpTimestamp) * 1000.0 / CLOCK_RATE
             copy(
                 packetsReceived = packetsReceived + 1,
                 lastSource = source ?: lastSource,
@@ -424,10 +436,18 @@ class VideoRtpSession(
                 lastPacketSize = packetSize,
                 lastSequence = sequence,
                 lastRtpTimestamp = rtpTimestamp,
+                firstRtpTimestamp = firstTimestamp,
+                rtpArrivalElapsedMs = arrivalElapsedMs,
+                rtpMediaElapsedMs = mediaElapsedMs,
+                rtpArrivalSkewMs = arrivalElapsedMs - mediaElapsedMs,
                 lastNalType = nalType,
                 lastNalSize = nalSize
             )
         }
+    }
+
+    private fun rtpTimestampDelta(first: Long, current: Long): Long {
+        return (current - first) and 0xFFFFFFFFL
     }
 
     private fun incrementDiagnostics(update: VideoRtpDiagnostics.() -> VideoRtpDiagnostics) {

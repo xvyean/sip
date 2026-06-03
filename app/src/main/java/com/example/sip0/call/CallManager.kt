@@ -323,6 +323,10 @@ class CallManager {
         cameraInputSurface = glSurface
         cameraPreviewSurface = previewSurface
         previewAttachmentCoordinator.onVideoStart(previewSurface)
+        Log.i(
+            TAG,
+            "Starting camera with previewSurface=${previewSurface != null} previewValid=${previewSurface?.isValid} encoderSurfaceValid=${glSurface.isValid}"
+        )
 
         try {
             camera.start(previewSurface, glSurface)

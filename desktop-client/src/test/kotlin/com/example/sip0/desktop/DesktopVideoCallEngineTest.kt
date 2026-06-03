@@ -53,6 +53,60 @@ class DesktopVideoCallEngineTest {
     }
 
     @Test
+    fun `one to one remote preview publishes decoded frames without display throttle`() {
+        val dependencies = DesktopVideoEngineDependencies()
+
+        assertEquals(0L, dependencies.remotePreviewFrameIntervalMs)
+    }
+
+    @Test
+    fun `ffmpeg remote decoder uses low latency options`() {
+        val options = FfmpegDesktopRemoteVideoDecoder.lowLatencyOptions()
+        val videoOptions = FfmpegDesktopRemoteVideoDecoder.lowLatencyVideoOptions()
+
+        assertEquals("nobuffer", options["fflags"])
+        assertEquals("low_delay", options["flags"])
+        assertEquals("32768", options["probesize"])
+        assertEquals("0", options["analyzeduration"])
+        assertEquals("0", options["reorder_queue_size"])
+        assertEquals("0", options["max_delay"])
+        assertEquals("0", options["sync"])
+
+        assertEquals("low_delay", videoOptions["flags"])
+        assertEquals("fast", videoOptions["flags2"])
+        assertEquals("1", videoOptions["threads"])
+        assertEquals("slice", videoOptions["thread_type"])
+    }
+
+    @Test
+    fun `remote video stats log exposes input decode fps and backlog classification`() {
+        val snapshot = RemoteVideoStatsSnapshot(
+            rtpPackets = 30,
+            packetRate = 15.0,
+            fedNals = 50,
+            inputFps = 20.0,
+            decodedFrames = 22,
+            decodeFps = 5.0,
+            queueDrops = 2,
+            lastFeedMs = "0.100",
+            lastGrabMs = "12.000",
+            lastConvertMs = "1.500",
+            rtpLastSeq = 42,
+            rtpLastNalType = 1,
+            rtpArrivalSkewMs = "3.500",
+            decoderInput = "annexBQueued=0"
+        )
+
+        val line = snapshot.toLogLine()
+
+        assertTrue(line.contains("inputFps=20.0/s"))
+        assertTrue(line.contains("decodeFps=5.0/s"))
+        assertTrue(line.contains("decodeBacklog=decoder-behind"))
+        assertTrue(line.contains("rtpArrivalSkewMs=3.500"))
+        assertTrue(line.contains("decoderInput=annexBQueued=0"))
+    }
+
+    @Test
     fun `low latency annex b input drops stale predicted nals before recovery`() {
         val input = LowLatencyAnnexBInputStream(maxQueuedNals = 4)
         val p1 = byteArrayOf(0x41, 0x01)

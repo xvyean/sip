@@ -37,6 +37,7 @@ class VideoRtpSession(
     private var ssrc: Int = Random.nextInt()
     private var sequenceNumber: Int = Random.nextInt(0, 65536)
     private val sentPackets = AtomicLong(0)
+    private val firstSentPacketNanos = AtomicLong(0L)
 
     private data class FuaAssembly(
         val reconstructedHeader: Byte,
@@ -168,7 +169,12 @@ class VideoRtpSession(
             val addr = remoteAddress ?: return
             socket?.send(DatagramPacket(packet, packet.size, addr, remotePort))
             val count = sentPackets.incrementAndGet()
+            val now = System.nanoTime()
+            firstSentPacketNanos.compareAndSet(0L, now)
             if (count <= 5 || count % 120L == 0L) {
+                val elapsedSeconds = ((now - firstSentPacketNanos.get()) / 1_000_000_000.0)
+                    .coerceAtLeast(0.001)
+                val rate = count / elapsedSeconds
                 val payloadType = packet[1].toInt() and 0x7F
                 val marker = (packet[1].toInt() and 0x80) != 0
                 val sequence = ((packet[2].toInt() and 0xFF) shl 8) or
@@ -181,7 +187,8 @@ class VideoRtpSession(
                 Log.i(
                     TAG,
                     "Video RTP sent count=$count bytes=${packet.size} to=${addr.hostAddress}:$remotePort " +
-                        "payloadType=$payloadType marker=$marker sequence=$sequence nalType=$nalType"
+                        "rate=${"%.1f".format(rate)}/s payloadType=$payloadType marker=$marker " +
+                        "sequence=$sequence nalType=$nalType"
                 )
             }
         } catch (e: Exception) {

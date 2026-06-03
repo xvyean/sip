@@ -9,10 +9,12 @@ class VideoEncoderQualityTest {
 
     @Test
     fun `android sender uses desktop-friendly low latency video quality`() {
-        assertEquals(480, VideoEncoder.WIDTH)
-        assertEquals(640, VideoEncoder.HEIGHT)
+        assertEquals(360, VideoEncoder.WIDTH)
+        assertEquals(480, VideoEncoder.HEIGHT)
         assertEquals(15, VideoEncoder.FPS)
-        assertTrue(VideoEncoder.BIT_RATE in 600_000..900_000)
+        assertTrue(VideoEncoder.BIT_RATE in 500_000..700_000)
+        assertEquals(0, VideoEncoder.WIDTH % 2)
+        assertEquals(0, VideoEncoder.HEIGHT % 2)
         assertTrue(VideoEncoder.I_FRAME_INTERVAL <= 1)
         assertEquals(
             MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,

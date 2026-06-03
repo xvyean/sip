@@ -28,10 +28,10 @@ class VideoEncoder {
     companion object {
         private const val TAG = "VideoEncoder"
         const val MIME_TYPE = "video/avc"
-        const val WIDTH = 480
-        const val HEIGHT = 640
+        const val WIDTH = 360
+        const val HEIGHT = 480
         const val FPS = 15
-        const val BIT_RATE = 800_000
+        const val BIT_RATE = 600_000
         const val I_FRAME_INTERVAL = 1
         const val BITRATE_MODE = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
         internal const val LOW_LATENCY_FRAMES = 0
@@ -49,6 +49,10 @@ class VideoEncoder {
     private var drainThread: Thread? = null
     private var codecConfigNals: List<ByteArray> = emptyList()
     private val invalidNalLogged = AtomicBoolean(false)
+    private var encodedFrameOutputCount = 0L
+    private var firstEncodedFrameOutputNanos = 0L
+    private var firstEncodedFramePresentationTimeUs = 0L
+    private var lastEncodedFramePresentationTimeUs = 0L
 
     fun start(): Surface {
         val format = createLowLatencyFormat()
@@ -61,6 +65,10 @@ class VideoEncoder {
         mediaCodec = codec
         codecConfigNals = emptyList()
         invalidNalLogged.set(false)
+        encodedFrameOutputCount = 0L
+        firstEncodedFrameOutputNanos = 0L
+        firstEncodedFramePresentationTimeUs = 0L
+        lastEncodedFramePresentationTimeUs = 0L
 
         codec.start()
         running.set(true)
@@ -69,7 +77,12 @@ class VideoEncoder {
             drainEncoder()
         }
 
-        Log.i(TAG, "VideoEncoder started: ${WIDTH}x${HEIGHT} @ ${FPS}fps, ${BIT_RATE / 1000}kbps")
+        val settings = lowLatencySettings()
+        Log.i(
+            TAG,
+            "VideoEncoder started: ${WIDTH}x${HEIGHT} @ ${FPS}fps, ${BIT_RATE / 1000}kbps " +
+                "requestedLatency=${settings.latencyFrames} requestedPriority=${settings.priority}"
+        )
         return surface
     }
 
@@ -131,6 +144,10 @@ class VideoEncoder {
         drainThread = null
         codecConfigNals = emptyList()
         invalidNalLogged.set(false)
+        encodedFrameOutputCount = 0L
+        firstEncodedFrameOutputNanos = 0L
+        firstEncodedFramePresentationTimeUs = 0L
+        lastEncodedFramePresentationTimeUs = 0L
         Log.i(TAG, "VideoEncoder stopped")
     }
 
@@ -196,6 +213,7 @@ class VideoEncoder {
                         }
 
                         emitNalUnits(data, isKey, bufferInfo.presentationTimeUs, source = "frame")
+                        logEncoderOutputStats(bufferInfo, isKey)
                     }
 
                     codec.releaseOutputBuffer(idx, false)
@@ -206,6 +224,41 @@ class VideoEncoder {
                     }
                 }
             }
+        }
+    }
+
+    private fun logEncoderOutputStats(
+        bufferInfo: MediaCodec.BufferInfo,
+        isKeyFrame: Boolean
+    ) {
+        encodedFrameOutputCount += 1L
+        val nowNanos = System.nanoTime()
+        if (firstEncodedFrameOutputNanos == 0L) {
+            firstEncodedFrameOutputNanos = nowNanos
+            firstEncodedFramePresentationTimeUs = bufferInfo.presentationTimeUs
+        }
+        val previousPtsUs = lastEncodedFramePresentationTimeUs
+        lastEncodedFramePresentationTimeUs = bufferInfo.presentationTimeUs
+
+        if (encodedFrameOutputCount <= 5L || encodedFrameOutputCount % 60L == 0L) {
+            val elapsedSeconds = ((nowNanos - firstEncodedFrameOutputNanos) / 1_000_000_000.0)
+                .coerceAtLeast(0.001)
+            val outputFps = encodedFrameOutputCount / elapsedSeconds
+            val ptsDeltaMs = if (previousPtsUs == 0L) {
+                0.0
+            } else {
+                (bufferInfo.presentationTimeUs - previousPtsUs) / 1000.0
+            }
+            val mediaElapsedMs =
+                (bufferInfo.presentationTimeUs - firstEncodedFramePresentationTimeUs) / 1000.0
+            val wallMinusPtsMs = (nowNanos - firstEncodedFrameOutputNanos) / 1_000_000.0 -
+                mediaElapsedMs
+            Log.i(
+                TAG,
+                "Encoder output frame count=$encodedFrameOutputCount outputFps=${"%.1f".format(outputFps)}/s " +
+                    "ptsDeltaMs=${"%.1f".format(ptsDeltaMs)} wallMinusPtsMs=${"%.1f".format(wallMinusPtsMs)} " +
+                    "size=${bufferInfo.size} key=$isKeyFrame flags=${bufferInfo.flags}"
+            )
         }
     }
 

@@ -61,6 +61,7 @@ internal class DesktopCallVideoImagePanel(
         this.localImage = localImage
         this.localPreviewBounds = localPreviewBounds
         this.placeholder = placeholder
+        DesktopVideoTelemetryRegistry.callRemote.markPanelUpdated(remoteImage)
         return true
     }
 
@@ -79,6 +80,8 @@ internal class DesktopCallVideoImagePanel(
             drawPlaceholder(graphics)
         } else {
             graphics.drawImageContained(remote, 0, 0, width, height)
+            DesktopVideoTelemetryRegistry.callRemote.markPainted(remote)
+            DesktopVideoTelemetryRegistry.callRemote.logIfDue()
         }
 
         drawLocalPreview(graphics)
@@ -203,6 +206,9 @@ internal class DesktopGroupVideoGridPanel(
         this.localImage = localImage
         this.localPreviewBounds = localPreviewBounds
         this.placeholder = placeholder
+        remoteImages.values.forEach { image ->
+            DesktopVideoTelemetryRegistry.groupRemote.markPanelUpdated(image)
+        }
         return true
     }
 
@@ -245,6 +251,8 @@ internal class DesktopGroupVideoGridPanel(
                 drawPlaceholder(graphics, x, y, w, h, remotePlaceholders[entry.key] ?: placeholder)
             } else {
                 graphics.drawImageContained(image, x, y, w, h)
+                DesktopVideoTelemetryRegistry.groupRemote.markPainted(image)
+                DesktopVideoTelemetryRegistry.groupRemote.logIfDue()
             }
             graphics.color = Color(0xFF2A2E2C.toInt())
             graphics.drawRect(x, y, w - 1, h - 1)

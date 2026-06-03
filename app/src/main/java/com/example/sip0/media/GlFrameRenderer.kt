@@ -88,9 +88,9 @@ class GlFrameRenderer {
     private val running = AtomicBoolean(false)
     private var renderThread: Thread? = null
     private val frameLock = Object()
-
-    @Volatile
-    private var frameAvailable = false
+    private val latestFramePolicy = LatestFrameRenderPolicy()
+    private var lastLoggedDroppedStaleFrames = 0L
+    private var renderedFrameCount = 0L
 
     private var outputWidth = 0
     private var outputHeight = 0
@@ -108,6 +108,8 @@ class GlFrameRenderer {
     ): SurfaceTexture {
         this.outputWidth = outputWidth
         this.outputHeight = outputHeight
+        renderedFrameCount = 0L
+        lastLoggedDroppedStaleFrames = 0L
         running.set(true)
 
         val latch = CountDownLatch(1)
@@ -121,7 +123,7 @@ class GlFrameRenderer {
                 val cameraTexture = SurfaceTexture(oesTextureId)
                 cameraTexture.setOnFrameAvailableListener {
                     synchronized(frameLock) {
-                        frameAvailable = true
+                        latestFramePolicy.onFrameAvailable()
                         frameLock.notifyAll()
                     }
                 }
@@ -153,6 +155,7 @@ class GlFrameRenderer {
         renderThread = null
         surfaceTexture?.release()
         surfaceTexture = null
+        renderedFrameCount = 0L
         Log.i(TAG, "GlFrameRenderer stopped")
     }
 
@@ -173,7 +176,7 @@ class GlFrameRenderer {
         updateInputBufferSize(normalizedRotation)
 
         synchronized(frameLock) {
-            frameAvailable = true
+            latestFramePolicy.onFrameAvailable()
             frameLock.notifyAll()
         }
     }
@@ -304,28 +307,37 @@ class GlFrameRenderer {
 
     private fun renderLoop() {
         while (running.get()) {
-            synchronized(frameLock) {
-                while (!frameAvailable && running.get()) {
+            val framesToDrain = synchronized(frameLock) {
+                while (latestFramePolicy.pendingFrames <= 0L && running.get()) {
                     try {
                         frameLock.wait(100)
                     } catch (_: InterruptedException) {
                         break
                     }
                 }
-                frameAvailable = false
+                latestFramePolicy.consumeForRender()
             }
 
             if (!running.get()) break
+            if (framesToDrain <= 0) continue
 
             val currentSurfaceTexture = surfaceTexture ?: break
             try {
-                currentSurfaceTexture.updateTexImage()
+                repeat(framesToDrain) {
+                    currentSurfaceTexture.updateTexImage()
+                }
+                logDroppedStaleFramesIfNeeded()
                 currentSurfaceTexture.getTransformMatrix(texMatrix)
                 drawFrame()
+                val encoderPresentationTimeNanos = EncoderPresentationTimePolicy.presentationTimeNanos()
+                logCameraTimestampDeltaIfNeeded(
+                    cameraTimestampNanos = currentSurfaceTexture.timestamp,
+                    encoderPresentationTimeNanos = encoderPresentationTimeNanos
+                )
                 EGLExt.eglPresentationTimeANDROID(
                     eglDisplay,
                     eglSurface,
-                    currentSurfaceTexture.timestamp
+                    encoderPresentationTimeNanos
                 )
                 EGL14.eglSwapBuffers(eglDisplay, eglSurface)
             } catch (e: Exception) {
@@ -333,6 +345,36 @@ class GlFrameRenderer {
                     Log.w(TAG, "Render error: ${e.message}")
                 }
             }
+        }
+    }
+
+    private fun logCameraTimestampDeltaIfNeeded(
+        cameraTimestampNanos: Long,
+        encoderPresentationTimeNanos: Long
+    ) {
+        renderedFrameCount += 1L
+        if (renderedFrameCount <= 5L || renderedFrameCount % 60L == 0L) {
+            val cameraToEncoderDeltaMs = if (cameraTimestampNanos > 0L) {
+                (encoderPresentationTimeNanos - cameraTimestampNanos) / 1_000_000.0
+            } else {
+                -1.0
+            }
+            Log.i(
+                TAG,
+                "GL rendered camera frame count=$renderedFrameCount " +
+                    "encoderPtsSource=renderClock cameraToEncoderDeltaMs=${"%.1f".format(cameraToEncoderDeltaMs)}"
+            )
+        }
+    }
+
+    private fun logDroppedStaleFramesIfNeeded() {
+        val dropped = latestFramePolicy.droppedStaleFrames
+        if (dropped - lastLoggedDroppedStaleFrames >= 30L) {
+            lastLoggedDroppedStaleFrames = dropped
+            Log.i(
+                TAG,
+                "GL latest-frame render droppedStaleFrames=$dropped renderedFrames=${latestFramePolicy.renderedFrames}"
+            )
         }
     }
 
@@ -447,5 +489,46 @@ class GlFrameRenderer {
 internal object GlFrameTransformPolicy {
     fun mvpRotationDegrees(rotationDegrees: Int): Float {
         return 0f
+    }
+}
+
+internal object EncoderPresentationTimePolicy {
+    fun presentationTimeNanos(nowNanos: Long = System.nanoTime()): Long {
+        return nowNanos
+    }
+}
+
+internal class LatestFrameRenderPolicy {
+    private val lock = Object()
+    private var pending = 0L
+    private var dropped = 0L
+    private var rendered = 0L
+
+    val pendingFrames: Long
+        get() = synchronized(lock) { pending }
+
+    val droppedStaleFrames: Long
+        get() = synchronized(lock) { dropped }
+
+    val renderedFrames: Long
+        get() = synchronized(lock) { rendered }
+
+    fun onFrameAvailable() {
+        synchronized(lock) {
+            pending += 1L
+        }
+    }
+
+    fun consumeForRender(): Int {
+        synchronized(lock) {
+            if (pending <= 0L) return 0
+            if (pending > 1L) {
+                dropped += pending - 1L
+            }
+            val framesToDrain = pending.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            pending = 0L
+            rendered += 1L
+            return framesToDrain
+        }
     }
 }

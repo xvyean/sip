@@ -83,6 +83,42 @@ class DesktopGroupVideoEngineTest {
     }
 
     @Test
+    fun `desktop group remote preview keeps default throttle when one to one preview is unthrottled`() = runBlocking {
+        val remoteFrames = Collections.synchronizedList(mutableListOf<BufferedImage>())
+        val engine = DesktopGroupVideoEngine(
+            DesktopVideoEngineDependencies(
+                cameraGrabberFactory = {
+                    FakeGroupCameraGrabber(frame = testFrame(), grabDelayMs = 10L)
+                },
+                recorderFactory = { FakeGroupVideoRecorder() },
+                remoteDecoderFactory = {
+                    FakeGroupRemoteVideoDecoder(frame = testFrame(), grabDelayMs = 2L)
+                },
+                remotePreviewFrameIntervalMs = 0L
+            )
+        )
+        val job = collectRemotePreviews(engine, "101", remoteFrames)
+
+        try {
+            engine.start(localPort = 0, peers = emptyList())
+            engine.handleRemoteNalForTest("101", byteArrayOf(0x67, 0x42, 0x00, 0x1f))
+            engine.handleRemoteNalForTest("101", byteArrayOf(0x68, 0xce.toByte(), 0x06))
+            engine.handleRemoteNalForTest("101", byteArrayOf(0x65, 0x11, 0x22))
+            awaitPreview(remoteFrames)
+            remoteFrames.clear()
+            delay(220L)
+
+            assertTrue(
+                remoteFrames.size in 2..8,
+                "Group remote preview should keep a throttle fallback; got ${remoteFrames.size} frames"
+            )
+        } finally {
+            engine.stop()
+            job.cancel()
+        }
+    }
+
+    @Test
     fun `desktop group remote preview uses remote frame throttle instead of local preview throttle`() = runBlocking {
         val remoteFrames = Collections.synchronizedList(mutableListOf<BufferedImage>())
         val engine = DesktopGroupVideoEngine(

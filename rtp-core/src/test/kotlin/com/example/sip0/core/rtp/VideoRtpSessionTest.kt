@@ -73,6 +73,26 @@ class VideoRtpSessionTest {
     }
 
     @Test
+    fun `diagnostics report relative RTP arrival skew`() {
+        val receiver = VideoRtpSession(53103, 96)
+
+        receiver.processForTest(
+            singleNalPacket(sequence = 1, timestamp = 90_000, nal = byteArrayOf(0x65, 0x01))
+        )
+        Thread.sleep(20)
+        receiver.processForTest(
+            singleNalPacket(sequence = 2, timestamp = 180_000, nal = byteArrayOf(0x41, 0x02))
+        )
+
+        val diagnostics = receiver.diagnosticsSnapshot()
+
+        assertEquals(90_000L, diagnostics.firstRtpTimestamp)
+        assertEquals(180_000L, diagnostics.lastRtpTimestamp)
+        assertTrue(diagnostics.rtpMediaElapsedMs in 999.0..1001.0)
+        assertTrue(diagnostics.rtpArrivalSkewMs < 0.0)
+    }
+
+    @Test
     fun `fragmented nal unit with missing packet is dropped`() {
         val receiver = VideoRtpSession(53122, 96)
         val received = mutableListOf<ByteArray>()
