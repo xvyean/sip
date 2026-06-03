@@ -1901,7 +1901,7 @@ private fun DesktopGroupCallPanel(
                 width = 120.dp.roundToPx(),
                 height = 156.dp.roundToPx(),
                 startPadding = 18.dp.roundToPx(),
-                bottomPadding = 92.dp.roundToPx(),
+                bottomPadding = 18.dp.roundToPx(),
                 x = localPreviewPosition?.first,
                 y = localPreviewPosition?.second
             )
@@ -1931,70 +1931,70 @@ private fun DesktopGroupCallPanel(
                     )
             }
 
-        DesktopGroupVideoPanel(
-            remoteImages = remoteImagesByParticipant,
-            remotePlaceholders = remotePlaceholdersByParticipant,
-            localImage = localPreview,
-            localPreviewBounds = localPreviewBounds,
-            modifier = Modifier.fillMaxSize(),
-            placeholder = groupVideoPlaceholder(state),
-            onLocalPreviewMoved = { x, y -> localPreviewPosition = x to y }
-        )
-
-        Column(
-            modifier = Modifier.align(Alignment.TopStart).padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text("${session.groupTitle} · 群视频通话", style = MaterialTheme.typography.h5, color = Color.White)
-            Text(
-                "${desktopGroupCallMemberSummary(session.participants.map { it.state })} · ${desktopCallStatusLabel(state.status)}",
-                color = Color.White.copy(alpha = 0.78f),
-                style = MaterialTheme.typography.body2
-            )
-            if (!state.videoErrorMessage.isNullOrBlank()) {
-                Text(state.videoErrorMessage.orEmpty(), color = Color(0xFFFFD4CF), style = MaterialTheme.typography.caption)
+        Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0F1413))) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("${session.groupTitle} · 群视频通话", style = MaterialTheme.typography.h5, color = Color.White)
+                Text(
+                    "${desktopGroupCallMemberSummary(session.participants.map { it.state })} · ${desktopCallStatusLabel(state.status)}",
+                    color = Color.White.copy(alpha = 0.78f),
+                    style = MaterialTheme.typography.body2
+                )
+                if (!state.videoErrorMessage.isNullOrBlank()) {
+                    Text(state.videoErrorMessage.orEmpty(), color = Color(0xFFFFD4CF), style = MaterialTheme.typography.caption)
+                }
             }
-        }
 
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 24.dp)
-                .clip(RoundedCornerShape(30.dp))
-                .background(Color.Black.copy(alpha = 0.68f))
-                .padding(horizontal = 18.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            DesktopCallControlIcon(
-                icon = if (state.micEnabled) Icons.Default.Mic else Icons.Default.MicOff,
-                label = if (state.micEnabled) "静音" else "取消静音",
-                active = !state.micEnabled,
-                enabled = true,
-                onClick = onToggleMic
+            DesktopGroupVideoPanel(
+                remoteImages = remoteImagesByParticipant,
+                remotePlaceholders = remotePlaceholdersByParticipant,
+                localImage = localPreview,
+                localPreviewBounds = localPreviewBounds,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                placeholder = groupVideoPlaceholder(state),
+                onLocalPreviewMoved = { x, y -> localPreviewPosition = x to y }
             )
-            DesktopCallControlIcon(
-                icon = Icons.Default.Videocam,
-                label = if (state.cameraEnabled) "关闭摄像头" else "开启摄像头",
-                active = !state.cameraEnabled,
-                enabled = true,
-                onClick = onToggleCamera
-            )
-            DesktopCallControlIcon(
-                icon = Icons.Default.People,
-                label = "邀请成员",
-                active = false,
-                enabled = true,
-                onClick = onInviteMissing
-            )
-            DesktopCallControlIcon(
-                icon = Icons.Default.Refresh,
-                label = "最小化",
-                active = false,
-                enabled = true,
-                onClick = onMinimize
-            )
-            DesktopCallEndControl(label = "退出", enabled = true, onClick = onLeave)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF101312))
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DesktopCallControlIcon(
+                    icon = if (state.micEnabled) Icons.Default.Mic else Icons.Default.MicOff,
+                    label = if (state.micEnabled) "静音" else "取消静音",
+                    active = !state.micEnabled,
+                    enabled = true,
+                    onClick = onToggleMic
+                )
+                DesktopCallControlIcon(
+                    icon = Icons.Default.Videocam,
+                    label = if (state.cameraEnabled) "关闭摄像头" else "开启摄像头",
+                    active = !state.cameraEnabled,
+                    enabled = true,
+                    onClick = onToggleCamera
+                )
+                DesktopCallControlIcon(
+                    icon = Icons.Default.People,
+                    label = "邀请成员",
+                    active = false,
+                    enabled = true,
+                    onClick = onInviteMissing
+                )
+                DesktopCallControlIcon(
+                    icon = Icons.Default.Refresh,
+                    label = "最小化",
+                    active = false,
+                    enabled = true,
+                    onClick = onMinimize
+                )
+                DesktopCallEndControl(label = "退出", enabled = true, onClick = onLeave)
+            }
         }
     }
 }
@@ -2116,39 +2116,39 @@ private fun CallScreen(
                 )
             }
 
-            Box(modifier = Modifier.fillMaxSize().background(Color(0xFF101312))) {
+            Column(modifier = Modifier.fillMaxSize().background(Color(0xFF101312))) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(state.remoteUser, style = MaterialTheme.typography.h6, color = Color.White)
+                    Text(
+                        desktopCallStatusLabel(state.status),
+                        color = Color.White.copy(alpha = 0.84f),
+                        style = MaterialTheme.typography.body2
+                    )
+                    if (!state.videoErrorMessage.isNullOrBlank()) {
+                        Text(state.videoErrorMessage.orEmpty(), color = Color(0xFFFFD4CF), style = MaterialTheme.typography.caption)
+                    }
+                }
+
                 DesktopCallVideoPanel(
                     remoteImage = remotePreview,
                     localImage = localPreview,
                     localPreviewBounds = localPreviewBounds,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     placeholder = videoPlaceholder,
                     onLocalPreviewMoved = { x, y -> localPreviewPosition = x to y }
                 )
-                Column(
+
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .fillMaxWidth()
+                        .background(Color(0xFF101312))
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color.Black.copy(alpha = 0.50f))
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(state.remoteUser, style = MaterialTheme.typography.h6, color = Color.White)
-                        Text(
-                            desktopCallStatusLabel(state.status),
-                            color = Color.White.copy(alpha = 0.84f),
-                            style = MaterialTheme.typography.body2
-                        )
-                        if (!state.videoErrorMessage.isNullOrBlank()) {
-                            Text(state.videoErrorMessage.orEmpty(), color = Color(0xFFFFD4CF), style = MaterialTheme.typography.caption)
-                        }
-                    }
                     DesktopCallControls(
                         isMuted = state.isMuted,
                         isInCall = state.isInCall,
