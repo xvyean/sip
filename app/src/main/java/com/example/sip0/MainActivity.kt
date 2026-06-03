@@ -119,6 +119,7 @@ import com.example.sip0.messaging.contract.selectedGroupCallInviteUserIds
 import com.example.sip0.messaging.contract.setAllGroupCallInviteCandidatesSelected
 import com.example.sip0.messaging.contract.toggleGroupCallInviteCandidate
 import com.example.sip0.monitor.MessageMonitorSnapshot
+import com.example.sip0.monitor.displayLabel
 import com.example.sip0.ui.VideoSurface
 import com.example.sip0.ui.groupCallParticipantTileLabel
 import com.example.sip0.ui.theme.Sip0Theme
@@ -1528,25 +1529,55 @@ private fun MonitorRoute(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text("Sent: ${snapshot.totalSent}")
-        Text("Received: ${snapshot.totalReceived}")
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TypeCountHeader()
-            MessageType.entries.forEach { type ->
-                TypeCountRow(
-                    type = type,
-                    sent = snapshot.sentByType.getValue(type),
-                    received = snapshot.receivedByType.getValue(type)
-                )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("\u6d88\u606f\u76d1\u63a7", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Button(onClick = onReset) {
+                Text("\u6e05\u7a7a")
             }
         }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MonitorTotalCard(label = "\u53d1\u9001", value = snapshot.totalSent, modifier = Modifier.weight(1f))
+            MonitorTotalCard(label = "\u63a5\u6536", value = snapshot.totalReceived, modifier = Modifier.weight(1f))
+        }
 
-        Button(onClick = onReset) {
-            Text("Reset")
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("\u6d88\u606f\u7c7b\u578b", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (snapshot.totalSent == 0 && snapshot.totalReceived == 0) {
+                    Text("\u6682\u65e0\u6d88\u606f\u7edf\u8ba1", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "\u53d1\u9001\u548c\u63a5\u6536\u6d88\u606f\u540e\uff0c\u8fd9\u91cc\u4f1a\u663e\u793a\u7c7b\u578b\u5206\u5e03\u3002",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    TypeCountHeader()
+                    MessageType.entries.forEach { type ->
+                        TypeCountRow(
+                            type = type,
+                            sent = snapshot.sentByType.getValue(type),
+                            received = snapshot.receivedByType.getValue(type)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonitorTotalCard(label: String, value: Int, modifier: Modifier = Modifier) {
+    Card(modifier = modifier) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(value.toString(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -1557,8 +1588,8 @@ private fun TypeCountHeader() {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text("Type")
-        Text("Sent / Received")
+        Text("\u7c7b\u578b", fontWeight = FontWeight.SemiBold)
+        Text("\u53d1\u9001 / \u63a5\u6536", fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -1572,7 +1603,7 @@ private fun TypeCountRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(type.name)
+        Text(type.displayLabel())
         Text("$sent / $received")
     }
 }

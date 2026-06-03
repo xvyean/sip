@@ -65,6 +65,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
@@ -103,7 +104,7 @@ internal enum class DesktopTab(val title: String) {
     CHATS("会话"),
     FRIENDS("好友"),
     CALL("通话"),
-    MONITOR("Monitor")
+    MONITOR("\u76d1\u63a7")
 }
 
 internal fun nextDesktopTabForGroupCallState(
@@ -849,39 +850,60 @@ private fun MonitorScreen(
     snapshot: DesktopMessageMonitorSnapshot,
     onReset: () -> Unit
 ) {
+    var resetDialogVisible by remember { mutableStateOf(false) }
+    if (resetDialogVisible) {
+        AlertDialog(
+            onDismissRequest = { resetDialogVisible = false },
+            title = { Text("\u786e\u8ba4\u6e05\u7a7a\u76d1\u63a7\u6570\u636e\uff1f") },
+            text = { Text("\u6e05\u7a7a\u540e\u5f53\u524d\u6d88\u606f\u7edf\u8ba1\u548c\u901a\u8bdd\u6458\u8981\u4f1a\u5f52\u96f6\u3002") },
+            confirmButton = {
+                Button(onClick = {
+                    resetDialogVisible = false
+                    onReset()
+                }) {
+                    Text("\u6e05\u7a7a")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { resetDialogVisible = false }) {
+                    Text("\u53d6\u6d88")
+                }
+            }
+        )
+    }
     Card(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Message Monitor", style = MaterialTheme.typography.h5)
-                Button(onClick = onReset) {
-                    Text("Reset")
+                Text("\u6d88\u606f\u76d1\u63a7", style = MaterialTheme.typography.h5)
+                Button(onClick = { resetDialogVisible = true }) {
+                    Text("\u91cd\u7f6e")
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                MonitorTotal("Sent", snapshot.sentTotal)
-                MonitorTotal("Received", snapshot.receivedTotal)
+                MonitorTotal("\u53d1\u9001\u6d88\u606f", snapshot.sentTotal)
+                MonitorTotal("\u63a5\u6536\u6d88\u606f", snapshot.receivedTotal)
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MonitorTypeColumn(
-                    title = "Sent by type",
+                    title = "\u53d1\u9001\u7c7b\u578b",
                     counts = snapshot.sentByType,
                     lastTimes = snapshot.sentLastAtByType,
                     modifier = Modifier.weight(1f)
                 )
                 MonitorTypeColumn(
-                    title = "Received by type",
+                    title = "\u63a5\u6536\u7c7b\u578b",
                     counts = snapshot.receivedByType,
                     lastTimes = snapshot.receivedLastAtByType,
                     modifier = Modifier.weight(1f)
                 )
             }
-            Text("Video calls", style = MaterialTheme.typography.h6)
+            Text("\u6700\u8fd1\u89c6\u9891\u901a\u8bdd", style = MaterialTheme.typography.h6)
             if (snapshot.recentVideoCalls.isEmpty()) {
-                Text("No video call records")
+                Text("\u6682\u65e0\u89c6\u9891\u901a\u8bdd\u8bb0\u5f55")
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(snapshot.recentVideoCalls) { record ->
@@ -913,10 +935,13 @@ private fun MonitorTypeColumn(
             Text(title, style = MaterialTheme.typography.h6)
             DesktopMonitoredMessageType.entries.forEach { type ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(type.name)
+                    Text(type.displayLabel())
                     Column(horizontalAlignment = Alignment.End) {
                         Text((counts[type] ?: 0).toString())
-                        Text(formatMonitorTime(lastTimes[type] ?: 0L), style = MaterialTheme.typography.caption)
+                        Text(
+                            "\u4e0a\u6b21 ${formatMonitorTime(lastTimes[type] ?: 0L)}",
+                            style = MaterialTheme.typography.caption
+                        )
                     }
                 }
             }
@@ -929,15 +954,16 @@ private fun VideoCallMonitorRow(record: DesktopVideoCallMonitorRecord) {
     Card(backgroundColor = Color(0xFFF8F5EE)) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${record.direction} ${record.peerUserId}")
-                Text(record.result.name)
+                Text("${record.direction.displayLabel()} \u00b7 \u5bf9\u7aef ${record.peerUserId}")
+                Text(record.result.displayLabel(), fontWeight = FontWeight.SemiBold)
             }
-            Text("Requested: ${formatMonitorTime(record.requestedAt)}", style = MaterialTheme.typography.caption)
-            Text("Answered: ${formatMonitorTime(record.answeredAt ?: 0L)}", style = MaterialTheme.typography.caption)
-            Text("First frame: ${formatMonitorTime(record.firstRemoteFrameAt ?: 0L)}", style = MaterialTheme.typography.caption)
-            Text("Ended: ${formatMonitorTime(record.endedAt ?: 0L)}", style = MaterialTheme.typography.caption)
+            Text(record.summaryLabel(), style = MaterialTheme.typography.body2, color = Color(0xFF4C5A55))
+            Text("\u8bf7\u6c42: ${formatMonitorTime(record.requestedAt)}", style = MaterialTheme.typography.caption)
+            Text("\u63a5\u542c: ${formatMonitorTime(record.answeredAt ?: 0L)}", style = MaterialTheme.typography.caption)
+            Text("\u9996\u5e27: ${formatMonitorTime(record.firstRemoteFrameAt ?: 0L)}", style = MaterialTheme.typography.caption)
+            Text("\u7ed3\u675f: ${formatMonitorTime(record.endedAt ?: 0L)}", style = MaterialTheme.typography.caption)
             if (!record.failureReason.isNullOrBlank()) {
-                Text(record.failureReason, style = MaterialTheme.typography.caption, color = Color(0xFF8A2F20))
+                Text("\u539f\u56e0: ${record.failureReason}", style = MaterialTheme.typography.caption, color = Color(0xFF8A2F20))
             }
         }
     }
@@ -953,31 +979,54 @@ private fun LoginScreen(
     onLogin: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Card(modifier = Modifier.width(420.dp)) {
-            Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("桌面端登录", style = MaterialTheme.typography.h5)
+        Card(
+            modifier = Modifier.width(440.dp),
+            backgroundColor = Color(0xFFFCFAF4),
+            shape = RoundedCornerShape(14.dp),
+            elevation = 2.dp
+        ) {
+            Column(modifier = Modifier.padding(26.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("\u684c\u9762\u7aef\u767b\u5f55", style = MaterialTheme.typography.h5, fontWeight = FontWeight.Bold)
+                    Text(
+                        "\u8fde\u63a5\u684c\u9762\u7aef SIP \u4e0e\u6d88\u606f\u670d\u52a1",
+                        style = MaterialTheme.typography.body2,
+                        color = Color(0xFF4C5A55)
+                    )
+                }
+                Text("\u8d26\u53f7\u4fe1\u606f", style = MaterialTheme.typography.subtitle2, color = Color(0xFF4C5A55))
                 OutlinedTextField(
                     value = state.username,
                     onValueChange = onUsernameChanged,
-                    label = { Text("SIP 用户") },
+                    label = { Text("SIP \u7528\u6237") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = state.password,
                     onValueChange = onPasswordChanged,
-                    label = { Text("密码") },
+                    label = { Text("\u5bc6\u7801") },
+                    visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth()
                 )
+                Text("\u670d\u52a1\u5730\u5740", style = MaterialTheme.typography.subtitle2, color = Color(0xFF4C5A55))
                 OutlinedTextField(
                     value = state.serverIp,
                     onValueChange = onServerIpChanged,
-                    label = { Text("服务器 IP") },
+                    label = { Text("\u670d\u52a1\u5668 IP") },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text(state.status)
-                Text(messagingStatus)
-                Button(onClick = onLogin, modifier = Modifier.fillMaxWidth()) {
-                    Text("登录")
+                Card(backgroundColor = Color(0xFFF8F5EE), elevation = 0.dp, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("\u767b\u5f55\u72b6\u6001: ${desktopCallStatusLabel(state.status)}", style = MaterialTheme.typography.body2)
+                        Text("\u6d88\u606f\u72b6\u6001: ${desktopCallStatusLabel(messagingStatus)}", style = MaterialTheme.typography.body2)
+                    }
+                }
+                Button(
+                    onClick = onLogin,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = state.username.isNotBlank() && state.password.isNotBlank() && state.serverIp.isNotBlank()
+                ) {
+                    Text("\u767b\u5f55")
                 }
             }
         }
@@ -1759,31 +1808,38 @@ private fun FriendsScreen(
 ) {
     Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(modifier = Modifier.weight(1f).fillMaxHeight()) {
-            Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Add Friend", style = MaterialTheme.typography.h6)
+            Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("\u6dfb\u52a0\u597d\u53cb", style = MaterialTheme.typography.h6)
                 OutlinedTextField(
                     value = addFriendId,
                     onValueChange = onAddFriendIdChanged,
-                    label = { Text("Friend SIP User ID") },
+                    label = { Text("\u597d\u53cb SIP \u7528\u6237 ID") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = addFriendMessage,
                     onValueChange = onAddFriendMessageChanged,
-                    label = { Text("Message") },
+                    label = { Text("\u7533\u8bf7\u7559\u8a00") },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Button(onClick = onSendRequest) {
-                    Text("Send Request")
+                Button(onClick = onSendRequest, enabled = addFriendId.isNotBlank()) {
+                    Text("\u53d1\u9001\u7533\u8bf7")
                 }
                 Button(onClick = onCreateGroup, enabled = friends.isNotEmpty()) {
-                    Text("Create Group With Friends")
+                    Text("\u521b\u5efa\u597d\u53cb\u7fa4\u804a")
                 }
                 Spacer(modifier = Modifier.height(16.dp))
-                Text("Friends", style = MaterialTheme.typography.h6)
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(friends) { friend ->
-                        Text("${friend.displayName} (${friend.userId})")
+                Text("\u597d\u53cb\u5217\u8868 (${friends.size})", style = MaterialTheme.typography.h6)
+                if (friends.isEmpty()) {
+                    DesktopEmptyState(
+                        title = "\u6682\u65e0\u597d\u53cb",
+                        subtitle = "\u6dfb\u52a0\u597d\u53cb\u540e\u4f1a\u663e\u793a\u5728\u8fd9\u91cc\u3002"
+                    )
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(friends) { friend ->
+                            DesktopFriendRow(friend)
+                        }
                     }
                 }
             }
@@ -1791,20 +1847,29 @@ private fun FriendsScreen(
 
         Card(modifier = Modifier.weight(1f).fillMaxHeight()) {
             Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                Text("Requests", style = MaterialTheme.typography.h6)
+                Text("\u597d\u53cb\u8bf7\u6c42 (${requests.size})", style = MaterialTheme.typography.h6)
                 Spacer(modifier = Modifier.height(8.dp))
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(requests) { request ->
-                        Card(backgroundColor = Color(0xFFF8F5EE)) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text("${request.peerDisplayName} (${request.peerUserId})")
-                                Text(request.message.orEmpty(), style = MaterialTheme.typography.caption)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = { onAccept(request) }) {
-                                        Text("Accept")
+                if (requests.isEmpty()) {
+                    DesktopEmptyState(
+                        title = "\u6682\u65e0\u597d\u53cb\u8bf7\u6c42",
+                        subtitle = "\u65b0\u7684\u597d\u53cb\u7533\u8bf7\u4f1a\u663e\u793a\u5728\u8fd9\u91cc\u3002"
+                    )
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(requests) { request ->
+                            Card(backgroundColor = Color(0xFFF8F5EE)) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("${request.peerDisplayName} (${request.peerUserId})", fontWeight = FontWeight.SemiBold)
+                                    if (!request.message.isNullOrBlank()) {
+                                        Text("\u7559\u8a00\uff1a${request.message}", style = MaterialTheme.typography.caption)
                                     }
-                                    Button(onClick = { onReject(request) }) {
-                                        Text("Reject")
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = { onAccept(request) }) {
+                                            Text("\u63a5\u53d7")
+                                        }
+                                        Button(onClick = { onReject(request) }) {
+                                            Text("\u62d2\u7edd")
+                                        }
                                     }
                                 }
                             }
@@ -1995,6 +2060,39 @@ private fun DesktopGroupCallPanel(
                 )
                 DesktopCallEndControl(label = "退出", enabled = true, onClick = onLeave)
             }
+        }
+    }
+}
+
+@Composable
+private fun DesktopFriendRow(friend: DesktopFriend) {
+    val title = friend.alias ?: friend.displayName
+    Card(backgroundColor = Color(0xFFF8F5EE), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFFDDE8E1)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?", fontWeight = FontWeight.Bold)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(friend.userId, style = MaterialTheme.typography.caption, color = Color(0xFF4C5A55))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopEmptyState(title: String, subtitle: String) {
+    Card(backgroundColor = Color(0xFFF8F5EE), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, style = MaterialTheme.typography.caption, color = Color(0xFF4C5A55))
         }
     }
 }

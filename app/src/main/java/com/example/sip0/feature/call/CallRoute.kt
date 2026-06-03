@@ -5,11 +5,14 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -22,9 +25,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.sip0.R
@@ -75,12 +80,10 @@ fun CallHomeRoute(viewModel: CallViewModel) {
             username = uiState.username,
             password = uiState.password,
             serverIp = uiState.serverIp,
-            messagingServerHost = uiState.messagingServerHost,
             status = uiState.status,
             onUsername = viewModel::onUsernameChanged,
             onPassword = viewModel::onPasswordChanged,
             onServerIp = viewModel::onServerIpChanged,
-            onMessagingServerHost = viewModel::onMessagingServerHostChanged,
             onLogin = viewModel::login
         )
     } else {
@@ -177,56 +180,69 @@ private fun LoginCard(
     username: String,
     password: String,
     serverIp: String,
-    messagingServerHost: String,
     status: String,
     onUsername: (String) -> Unit,
     onPassword: (String) -> Unit,
     onServerIp: (String) -> Unit,
-    onMessagingServerHost: (String) -> Unit,
     onLogin: () -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(stringResource(R.string.call_login_title), style = MaterialTheme.typography.headlineSmall)
-            Spacer(modifier = Modifier.height(12.dp))
-            OutlinedTextField(
-                value = username,
-                onValueChange = onUsername,
-                label = { Text(stringResource(R.string.call_username)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = password,
-                onValueChange = onPassword,
-                label = { Text(stringResource(R.string.call_password)) },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = serverIp,
-                onValueChange = onServerIp,
-                label = { Text(stringResource(R.string.call_server)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = messagingServerHost,
-                onValueChange = onMessagingServerHost,
-                label = { Text("Messaging server IP (optional)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Button(onClick = onLogin, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.call_login_action))
+    val canLogin = username.isNotBlank() && password.isNotBlank() && serverIp.isNotBlank()
+    Box(
+        modifier = Modifier.fillMaxSize().padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp)) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        stringResource(R.string.call_login_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "\u8fde\u63a5\u5230 SIP \u4e0e\u6d88\u606f\u670d\u52a1",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = onUsername,
+                    label = { Text(stringResource(R.string.call_username)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = onPassword,
+                    label = { Text(stringResource(R.string.call_password)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = serverIp,
+                    onValueChange = onServerIp,
+                    label = { Text(stringResource(R.string.call_server)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "\u670d\u52a1\u5668\u7528\u4e8e SIP \u6ce8\u518c\uff0c\u6d88\u606f\u670d\u52a1\u4f1a\u81ea\u52a8\u4f7f\u7528\u540c\u4e00\u5730\u5740\u3002",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(onClick = onLogin, modifier = Modifier.fillMaxWidth(), enabled = canLogin) {
+                    Text(stringResource(R.string.call_login_action))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("\u5f53\u524d\u72b6\u6001", style = MaterialTheme.typography.labelMedium)
+                    Text(callStatusLabel(status), style = MaterialTheme.typography.bodyMedium)
+                }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(callStatusLabel(status), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
