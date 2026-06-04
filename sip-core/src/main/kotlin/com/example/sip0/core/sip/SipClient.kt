@@ -61,7 +61,7 @@ class SipClient(private val listener: Listener) {
 
     private var localIp: String = "0.0.0.0"
     private var localSipPort: Int = 0
-    private var serverIp: String = "10.129.142.202"
+    private var serverIp: String = "10.129.46.75"
     private var serverPort: Int = 5060
 
     private var username: String? = null

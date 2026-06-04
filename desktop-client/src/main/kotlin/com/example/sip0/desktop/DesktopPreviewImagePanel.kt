@@ -12,6 +12,7 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import javax.swing.JPanel
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -230,27 +231,31 @@ internal class DesktopGroupVideoGridPanel(
             return
         }
 
-        val columns = when {
-            entries.size <= 1 -> 1
-            entries.size <= 4 -> 2
-            else -> 3
-        }
-        val rows = ((entries.size + columns - 1) / columns).coerceAtLeast(1)
-        val cellWidth = (width / columns).coerceAtLeast(1)
-        val cellHeight = (height / rows).coerceAtLeast(1)
+        val gap = 6
+        val (columns, rows) = desktopVideoGridDimensions(
+            count = entries.size,
+            areaAspect = width.toDouble() / height.toDouble()
+        )
+        val cellWidth = ((width - gap * (columns - 1)).toDouble() / columns).coerceAtLeast(1.0)
+        val cellHeight = ((height - gap * (rows - 1)).toDouble() / rows).coerceAtLeast(1.0)
 
         entries.forEachIndexed { index, entry ->
-            val column = index % columns
             val row = index / columns
-            val x = column * cellWidth
-            val y = row * cellHeight
-            val w = if (column == columns - 1) width - x else cellWidth
-            val h = if (row == rows - 1) height - y else cellHeight
+            val column = index % columns
+            val itemsInRow = min(columns, entries.size - row * columns)
+            val rowWidth = itemsInRow * cellWidth + (itemsInRow - 1) * gap
+            val rowStartX = ((width - rowWidth) / 2.0).coerceAtLeast(0.0)
+            val x = (rowStartX + column * (cellWidth + gap)).roundToInt()
+            val y = (row * (cellHeight + gap)).roundToInt()
+            val w = cellWidth.roundToInt().coerceAtLeast(1)
+            val h = cellHeight.roundToInt().coerceAtLeast(1)
             val image = entry.value
             if (image == null) {
+                graphics.color = Color(0xFF111716.toInt())
+                graphics.fillRect(x, y, w, h)
                 drawPlaceholder(graphics, x, y, w, h, remotePlaceholders[entry.key] ?: placeholder)
             } else {
-                graphics.drawImageContained(image, x, y, w, h)
+                graphics.drawImageCover(image, x, y, w, h)
                 DesktopVideoTelemetryRegistry.groupRemote.markPainted(image)
                 DesktopVideoTelemetryRegistry.groupRemote.logIfDue()
             }
@@ -281,7 +286,7 @@ internal class DesktopGroupVideoGridPanel(
         graphics.color = Color.BLACK
         graphics.fillRect(x, y, previewWidth, previewHeight)
         localImage?.let { image ->
-            graphics.drawImageContained(image, x, y, previewWidth, previewHeight)
+            graphics.drawImageCover(image, x, y, previewWidth, previewHeight)
         }
         graphics.color = Color(0xFFEFEFEF.toInt())
         graphics.drawRect(x, y, previewWidth - 1, previewHeight - 1)
@@ -399,4 +404,31 @@ private fun Graphics.drawImageContained(
     val drawX = x + (width - drawWidth) / 2
     val drawY = y + (height - drawHeight) / 2
     drawImage(image, drawX, drawY, drawWidth, drawHeight, null)
+}
+
+/**
+ * Draws [image] so it covers the whole `width` x `height` cell, cropping the overflow and keeping
+ * the source aspect ratio (no black bars). Painting is clipped to the cell so the scaled-up frame
+ * never bleeds into neighbouring tiles.
+ */
+private fun Graphics.drawImageCover(
+    image: BufferedImage,
+    x: Int,
+    y: Int,
+    width: Int,
+    height: Int
+) {
+    if (width <= 0 || height <= 0 || image.width <= 0 || image.height <= 0) return
+    val scale = max(
+        width.toDouble() / image.width.toDouble(),
+        height.toDouble() / image.height.toDouble()
+    )
+    val drawWidth = (image.width * scale).roundToInt().coerceAtLeast(width)
+    val drawHeight = (image.height * scale).roundToInt().coerceAtLeast(height)
+    val cell = create(x, y, width, height)
+    try {
+        cell.drawImage(image, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight, null)
+    } finally {
+        cell.dispose()
+    }
 }

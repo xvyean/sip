@@ -16,6 +16,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.sip0.media.VideoEncoder
 
+/**
+ * How a video frame is mapped into the [VideoSurface] view bounds.
+ *
+ * [FIT] keeps the whole frame visible and letterboxes any leftover space (no cropping).
+ * [FILL] scales the frame up so it covers the view, cropping the overflow (no black bars).
+ */
+enum class VideoScaleMode {
+    FIT,
+    FILL
+}
+
 internal data class VideoSurfaceBufferSize(
     val width: Int,
     val height: Int
@@ -46,6 +57,7 @@ fun VideoSurface(
     contentWidth: Int = VideoEncoder.WIDTH,
     contentHeight: Int = VideoEncoder.HEIGHT,
     rotationDegrees: Float = 0f,
+    scaleMode: VideoScaleMode = VideoScaleMode.FIT,
     onSurfaceAvailable: (Surface) -> Unit,
     onSurfaceDestroyed: () -> Unit = {}
 ) {
@@ -80,7 +92,8 @@ fun VideoSurface(
                             viewHeight = height,
                             contentWidth = contentWidth,
                             contentHeight = contentHeight,
-                            rotationDegrees = rotationDegrees
+                            rotationDegrees = rotationDegrees,
+                            scaleMode = scaleMode
                         )
                         val surface = Surface(surfaceTexture)
                         surfaceRef = surface
@@ -109,7 +122,8 @@ fun VideoSurface(
                             viewHeight = height,
                             contentWidth = contentWidth,
                             contentHeight = contentHeight,
-                            rotationDegrees = rotationDegrees
+                            rotationDegrees = rotationDegrees,
+                            scaleMode = scaleMode
                         )
                     }
 
@@ -132,7 +146,8 @@ fun VideoSurface(
                 viewHeight = textureView.height,
                 contentWidth = contentWidth,
                 contentHeight = contentHeight,
-                rotationDegrees = rotationDegrees
+                rotationDegrees = rotationDegrees,
+                scaleMode = scaleMode
             )
         }
     )
@@ -154,7 +169,8 @@ private fun applyVideoTransform(
     viewHeight: Int,
     contentWidth: Int,
     contentHeight: Int,
-    rotationDegrees: Float
+    rotationDegrees: Float,
+    scaleMode: VideoScaleMode = VideoScaleMode.FIT
 ) {
     if (viewWidth <= 0 || viewHeight <= 0 || contentWidth <= 0 || contentHeight <= 0) {
         return
@@ -170,12 +186,27 @@ private fun applyVideoTransform(
 
     val scaleX: Float
     val scaleY: Float
-    if (contentAspect > viewAspect) {
-        scaleX = 1f
-        scaleY = viewAspect / contentAspect
-    } else {
-        scaleX = contentAspect / viewAspect
-        scaleY = 1f
+    when (scaleMode) {
+        VideoScaleMode.FIT -> {
+            // Shrink the longer axis so the whole frame is visible (letterbox).
+            if (contentAspect > viewAspect) {
+                scaleX = 1f
+                scaleY = viewAspect / contentAspect
+            } else {
+                scaleX = contentAspect / viewAspect
+                scaleY = 1f
+            }
+        }
+        VideoScaleMode.FILL -> {
+            // Grow the shorter axis so the frame covers the view (crop the overflow).
+            if (contentAspect > viewAspect) {
+                scaleX = contentAspect / viewAspect
+                scaleY = 1f
+            } else {
+                scaleX = 1f
+                scaleY = viewAspect / contentAspect
+            }
+        }
     }
 
     val centerX = viewWidth / 2f

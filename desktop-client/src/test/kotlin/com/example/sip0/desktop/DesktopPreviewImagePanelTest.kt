@@ -108,7 +108,7 @@ class DesktopPreviewImagePanelTest {
     }
 
     @Test
-    fun `group video grid panel draws multiple remote frames in stable tiles`() {
+    fun `group video grid panel draws multiple remote frames in side by side tiles`() {
         val panel = DesktopGroupVideoGridPanel(
             remoteImages = linkedMapOf(
                 "101" to testImage(Color.RED, width = 4, height = 4),
@@ -123,8 +123,9 @@ class DesktopPreviewImagePanelTest {
             ),
             placeholder = "waiting"
         )
-        panel.setSize(8, 4)
-        val canvas = testImage(Color.BLACK, width = 8, height = 4)
+        // A landscape canvas places two tiles in a 2x1 grid; each tile centre carries its own frame.
+        panel.setSize(100, 40)
+        val canvas = testImage(Color.BLACK, width = 100, height = 40)
         val graphics = canvas.createGraphics()
         try {
             panel.paint(graphics)
@@ -132,14 +133,15 @@ class DesktopPreviewImagePanelTest {
             graphics.dispose()
         }
 
-        assertEquals(Color.RED.rgb, canvas.getRGB(1, 1))
-        assertEquals(Color.GREEN.rgb, canvas.getRGB(5, 1))
+        assertEquals(Color.RED.rgb, canvas.getRGB(23, 20))
+        assertEquals(Color.GREEN.rgb, canvas.getRGB(76, 20))
     }
 
     @Test
-    fun `group video grid panel preserves remote frame aspect ratio in each tile`() {
+    fun `group video grid panel crops remote frame to fill each tile without letterbox bars`() {
         val panel = DesktopGroupVideoGridPanel(
             remoteImages = linkedMapOf(
+                // Portrait source in a landscape tile: crop-to-fill must fill the whole tile.
                 "101" to testImage(Color.RED, width = 2, height = 4)
             ),
             localImage = null,
@@ -160,9 +162,10 @@ class DesktopPreviewImagePanelTest {
             graphics.dispose()
         }
 
-        assertEquals(Color.BLACK.rgb, canvas.getRGB(1, 1))
+        // No black side bars: the frame is cropped to cover the full width.
+        assertEquals(Color.RED.rgb, canvas.getRGB(1, 1))
         assertEquals(Color.RED.rgb, canvas.getRGB(4, 2))
-        assertEquals(Color.BLACK.rgb, canvas.getRGB(6, 1))
+        assertEquals(Color.RED.rgb, canvas.getRGB(6, 1))
     }
 
     @Test

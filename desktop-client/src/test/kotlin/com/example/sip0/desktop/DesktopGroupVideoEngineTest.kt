@@ -8,11 +8,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.bytedeco.javacv.Frame
 import org.bytedeco.javacv.Java2DFrameConverter
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.awt.image.BufferedImage
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.Collections
 
 class DesktopGroupVideoEngineTest {
@@ -199,6 +203,31 @@ class DesktopGroupVideoEngineTest {
         }
     }
 
+    @Test
+    fun `desktop group decoder is released exactly once after its worker thread stops`() = runBlocking {
+        // Tearing a group call down (hang up / last peer leaves) must not free the native
+        // decoder while its feed/decode threads are still using it, nor free it twice.
+        // A double native release / use-after-free crashes the whole JVM with no Java trace.
+        val decoder = TeardownTrackingDecoder()
+        val engine = DesktopGroupVideoEngine(
+            DesktopVideoEngineDependencies(
+                cameraGrabberFactory = { FakeGroupCameraGrabber(frame = testFrame(), grabDelayMs = 10L) },
+                recorderFactory = { FakeGroupVideoRecorder() },
+                remoteDecoderFactory = { decoder }
+            )
+        )
+        try {
+            engine.start(localPort = 0, peers = emptyList())
+            engine.handleRemoteNalForTest("101", byteArrayOf(0x67, 0x42, 0x00, 0x1f))
+            decoder.awaitStarted()
+        } finally {
+            engine.stop()
+        }
+
+        assertEquals(1, decoder.releaseCount.get(), "decoder must be released exactly once, not double-freed")
+        assertFalse(decoder.grabbedAfterRelease.get(), "grabImage must not run after the decoder was released")
+    }
+
     private fun collectLocalPreviews(
         engine: DesktopGroupVideoEngine,
         previewFrames: MutableList<BufferedImage>
@@ -272,16 +301,23 @@ class DesktopGroupVideoEngineTest {
     }
 
     private fun assertNalListContainsInOrder(actual: List<ByteArray>, expected: List<ByteArray>) {
+        val snapshot = snapshotNalList(actual)
         assertTrue(
-            nalListContainsInOrder(actual, expected),
-            "Expected NALs ${expected.map { it.toList() }} in ${actual.map { it.toList() }}"
+            nalListContainsInOrder(snapshot, expected),
+            "Expected NALs ${expected.map { it.toList() }} in ${snapshot.map { it.toList() }}"
         )
     }
 
+    // [actual] may be a Collections.synchronizedList that the decoder thread keeps appending to;
+    // iterating it directly off-thread races into ConcurrentModificationException, so snapshot first.
+    private fun snapshotNalList(actual: List<ByteArray>): List<ByteArray> =
+        synchronized(actual) { ArrayList(actual) }
+
     private fun nalListContainsInOrder(actual: List<ByteArray>, expected: List<ByteArray>): Boolean {
+        val snapshot = snapshotNalList(actual)
         var searchFrom = 0
         expected.forEach { expectedNal ->
-            val foundAt = actual.subList(searchFrom, actual.size)
+            val foundAt = snapshot.subList(searchFrom, snapshot.size)
                 .indexOfFirst { it.contentEquals(expectedNal) }
             if (foundAt < 0) {
                 return false
@@ -306,6 +342,38 @@ private class FakeGroupCameraGrabber(
     override fun stop() = Unit
 
     override fun release() = Unit
+}
+
+private class TeardownTrackingDecoder : DesktopRemoteVideoDecoder {
+    val releaseCount = AtomicInteger(0)
+    val grabbedAfterRelease = AtomicBoolean(false)
+    private val startedLatch = CountDownLatch(1)
+
+    @Volatile
+    private var released = false
+
+    override fun start() {
+        startedLatch.countDown()
+    }
+
+    override fun feedNal(nalData: ByteArray) = Unit
+
+    override fun grabImage(): Frame? {
+        if (released) grabbedAfterRelease.set(true)
+        Thread.sleep(5)
+        return null
+    }
+
+    override fun stop() = Unit
+
+    override fun release() {
+        released = true
+        releaseCount.incrementAndGet()
+    }
+
+    fun awaitStarted() {
+        assertTrue(startedLatch.await(2, TimeUnit.SECONDS), "Timed out waiting for decoder start")
+    }
 }
 
 private class FakeGroupVideoRecorder : DesktopVideoRecorder {

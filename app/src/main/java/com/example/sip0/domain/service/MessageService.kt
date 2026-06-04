@@ -138,15 +138,16 @@ class MessageService(
         }
     }
 
-    suspend fun createGroup(name: String, memberUserIds: List<String>) {
-        if (name.isBlank() || memberUserIds.isEmpty()) return
-        groupApi.createGroup(
+    suspend fun createGroup(name: String, memberUserIds: List<String>): String? {
+        if (name.isBlank() || memberUserIds.isEmpty()) return null
+        val group = groupApi.createGroup(
             CreateGroupRequest(
                 name = name.trim(),
                 memberUserIds = memberUserIds.distinct()
             )
         )
         refreshConversations()
+        return group.groupId
     }
 
     suspend fun sendGroupText(groupId: String, conversationId: String, text: String) {

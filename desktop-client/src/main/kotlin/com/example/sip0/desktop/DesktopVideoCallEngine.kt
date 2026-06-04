@@ -79,6 +79,15 @@ internal interface DesktopRemoteVideoDecoder {
     fun feedNal(nalData: ByteArray)
     fun grabImage(): Frame?
     fun diagnosticsSnapshot(): String = "none"
+
+    /**
+     * Wakes a decode thread parked inside [grabImage] (which reads from an input stream that
+     * blocks until closed) WITHOUT freeing the native grabber. This lets the worker thread
+     * leave its loop and run its own stop()/release(), so all native teardown happens on a
+     * single thread — avoiding the use-after-free / double-free that crashes the JVM when
+     * release() is called from another thread while grabImage() is still running.
+     */
+    fun unblock() {}
     fun stop()
     fun release()
 }
@@ -252,6 +261,12 @@ internal class FfmpegDesktopRemoteVideoDecoder : DesktopRemoteVideoDecoder {
     override fun grabImage(): Frame? = grabber.grabImage()
 
     override fun diagnosticsSnapshot(): String = input.diagnosticsSnapshot()
+
+    override fun unblock() {
+        // Close only the input so a blocked grabImage() returns EOF; leave the native grabber
+        // for the owning decode thread to stop()/release() once it has left grabImage().
+        runCatching { input.close() }
+    }
 
     override fun stop() {
         runCatching { input.close() }
@@ -539,8 +554,6 @@ class DesktopVideoCallEngine internal constructor(
         val decode = decodeThread
         val feed = remoteFeedThread
         val diagnostics = remoteDiagnosticsThread
-        val recorder = frameRecorder
-        val grabber = cameraGrabber
         val decoder = remoteDecoder
         val rtp = videoRtpSession
 
@@ -555,12 +568,11 @@ class DesktopVideoCallEngine internal constructor(
         remoteNalQueue = null
         currentRemoteTarget = null
 
-        runCatching { recorder?.stop() }
-        runCatching { recorder?.release() }
-        runCatching { grabber?.stop() }
-        runCatching { grabber?.release() }
-        runCatching { decoder?.stop() }
-        runCatching { decoder?.release() }
+        // Unblock the decode thread parked in grabImage() and stop the RTP socket, then join
+        // every worker thread. Each capture/decode thread's own finally is the single owner of
+        // its native recorder/grabber/decoder stop()/release(), so nothing is freed while a
+        // thread is still using it — a use-after-free / double-free would hard-crash the JVM.
+        runCatching { decoder?.unblock() }
         runCatching { rtp?.stop() }
 
         joinThread(capture)

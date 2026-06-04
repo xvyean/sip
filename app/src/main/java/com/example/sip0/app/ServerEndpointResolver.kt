@@ -18,7 +18,7 @@ object ServerEndpointResolver {
     fun httpBaseUrl(serverHost: String): HttpUrl {
         val normalized = normalizeServerHost(serverHost)
         if (normalized.isBlank()) {
-            return "http://10.29.92.2:$DEFAULT_HTTP_PORT/".toHttpUrl()
+            return "http://10.129.46.75:$DEFAULT_HTTP_PORT/".toHttpUrl()
         }
         return if (normalized.contains(':')) {
             "http://$normalized/".toHttpUrl()

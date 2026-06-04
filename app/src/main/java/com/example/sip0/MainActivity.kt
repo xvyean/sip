@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.offset
@@ -51,9 +52,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -107,6 +110,7 @@ import com.example.sip0.feature.groupcall.groupCallOverlayBackAction
 import com.example.sip0.feature.groupcall.groupCallOverlayMode
 import com.example.sip0.feature.groupcall.groupCallRemoteGridColumns
 import com.example.sip0.feature.groupcall.groupCallRemoteGridShouldScroll
+import com.example.sip0.feature.groupcall.groupCallVideoGridDimensions
 import com.example.sip0.feature.groupcall.groupCallSwitchCameraEnabled
 import com.example.sip0.feature.groupcall.hasGroupVideoCallRuntimePermissions
 import com.example.sip0.domain.model.MessageType
@@ -120,7 +124,9 @@ import com.example.sip0.messaging.contract.setAllGroupCallInviteCandidatesSelect
 import com.example.sip0.messaging.contract.toggleGroupCallInviteCandidate
 import com.example.sip0.monitor.MessageMonitorSnapshot
 import com.example.sip0.monitor.displayLabel
+import com.example.sip0.ui.VideoScaleMode
 import com.example.sip0.ui.VideoSurface
+import com.example.sip0.ui.brandHeroBrush
 import com.example.sip0.ui.groupCallParticipantTileLabel
 import com.example.sip0.ui.theme.Sip0Theme
 import com.example.sip0.ui.groupCallMemberRowLabel
@@ -237,19 +243,27 @@ private fun Sip0App() {
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        when {
-                            currentRoute.startsWith("chat/") -> "Chat"
-                            currentRoute == ROUTE_CONVERSATIONS -> "Messages"
-                            currentRoute == ROUTE_FRIENDS -> "Friends"
-                            currentRoute == ROUTE_MONITOR -> "Monitor"
-                            else -> "SIP 0"
-                        }
+            Box(modifier = Modifier.background(brandHeroBrush())) {
+                TopAppBar(
+                    title = {
+                        Text(
+                            when {
+                                currentRoute.startsWith("chat/") -> "Chat"
+                                currentRoute == ROUTE_CONVERSATIONS -> "Messages"
+                                currentRoute == ROUTE_FRIENDS -> "Friends"
+                                currentRoute == ROUTE_MONITOR -> "Monitor"
+                                else -> "SIP 0"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        titleContentColor = Color.White
                     )
-                }
-            )
+                )
+            }
         },
         bottomBar = {
             NavigationBar(
@@ -350,7 +364,25 @@ private fun Sip0App() {
                                 navController.navigate("chat/$conversationId/DIRECT/$peerUserId/${Uri.encode(title)}")
                             },
                             onAddFriend = { navController.navigate(ROUTE_ADD_FRIEND) },
-                            onOpenRequests = { navController.navigate(ROUTE_FRIEND_REQUESTS) }
+                            onOpenRequests = { navController.navigate(ROUTE_FRIEND_REQUESTS) },
+                            onStartGroupCall = { groupName, memberIds ->
+                                if (memberIds.isNotEmpty()) {
+                                    withGroupVideoCallPermissions {
+                                        scope.launch {
+                                            val groupId = runCatching {
+                                                withContext(Dispatchers.IO) {
+                                                    container.messageService.createGroup(groupName, memberIds)
+                                                }
+                                            }.getOrNull()
+                                            if (!groupId.isNullOrBlank()) {
+                                                container.applicationScope.launch {
+                                                    container.groupCallCoordinator.startCall(groupId, memberIds)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         )
                     }
                 }
@@ -1139,69 +1171,42 @@ private fun GroupCallFullscreenVideoRoom(
                 )
             }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(groupCallRemoteGridColumns(remoteParticipants.size)),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 72.dp, bottom = 104.dp, start = 4.dp, end = 4.dp)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 72.dp, bottom = 104.dp, start = 8.dp, end = 8.dp)
             ) {
-                items(remoteParticipants, key = { participant -> participant.userId }) { participant ->
-                    val hasMediaPeer = participant.userId in state.mediaPeerUserIds
-                    val isRemoteReady = participant.userId in state.remoteVideoReadyUserIds
-                    val shouldShowVideoSurface = participant.state.equals("JOINED", ignoreCase = true) &&
-                        participant.cameraEnabled &&
-                        hasMediaPeer
-                    val tileLabel = groupCallParticipantTileLabel(
-                        displayName = participant.displayName,
-                        state = participant.state,
-                        cameraEnabled = participant.cameraEnabled,
-                        hasMediaPeer = hasMediaPeer,
-                        isRemoteVideoReady = isRemoteReady
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .padding(2.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF111716))
-                    ) {
-                        if (shouldShowVideoSurface) {
-                            VideoSurface(
-                                modifier = Modifier.fillMaxSize(),
-                                onSurfaceAvailable = { surface ->
-                                    onRemoteSurfaceAvailable(participant.userId, surface)
-                                },
-                                onSurfaceDestroyed = { onRemoteSurfaceDestroyed(participant.userId) }
-                            )
-                        }
-                        if (!shouldShowVideoSurface || !isRemoteReady) {
-                            Column(
-                                modifier = Modifier.align(Alignment.Center).padding(12.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                AvatarCircle(
-                                    name = participant.displayName,
-                                    modifier = Modifier.size(50.dp)
-                                )
-                                Text(
-                                    text = tileLabel,
-                                    color = Color.White.copy(alpha = 0.88f),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    textAlign = TextAlign.Center
-                                )
+                val tileGap = 6.dp
+                val (columns, rows) = groupCallVideoGridDimensions(
+                    count = remoteParticipants.size,
+                    areaAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 1f
+                )
+                val tileWidth = (maxWidth - tileGap * (columns - 1)) / columns
+                val tileHeight = (maxHeight - tileGap * (rows - 1)) / rows
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(tileGap, Alignment.CenterVertically)
+                ) {
+                    remoteParticipants.chunked(columns).forEach { rowParticipants ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(tileGap, Alignment.CenterHorizontally)
+                        ) {
+                            rowParticipants.forEach { participant ->
+                                // Stable identity per participant so a camera toggle on one
+                                // tile never disposes/recreates another tile's video Surface
+                                // (which would tear down that peer's decoder). This mirrors the
+                                // keyed LazyVerticalGrid the working build used.
+                                key(participant.userId) {
+                                    GroupCallRemoteTile(
+                                        participant = participant,
+                                        state = state,
+                                        modifier = Modifier.size(width = tileWidth, height = tileHeight),
+                                        onRemoteSurfaceAvailable = onRemoteSurfaceAvailable,
+                                        onRemoteSurfaceDestroyed = onRemoteSurfaceDestroyed
+                                    )
+                                }
                             }
-                        } else {
-                            Text(
-                                text = tileLabel,
-                                color = Color.White,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(8.dp)
-                                    .background(Color.Black.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 9.dp, vertical = 5.dp)
-                            )
                         }
                     }
                 }
@@ -1302,6 +1307,73 @@ private fun GroupCallFullscreenVideoRoom(
                     onClick = onLeave
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun GroupCallRemoteTile(
+    participant: GroupCallParticipantDto,
+    state: GroupCallUiState,
+    modifier: Modifier,
+    onRemoteSurfaceAvailable: (String, Surface) -> Unit,
+    onRemoteSurfaceDestroyed: (String) -> Unit
+) {
+    val hasMediaPeer = participant.userId in state.mediaPeerUserIds
+    val isRemoteReady = participant.userId in state.remoteVideoReadyUserIds
+    val shouldShowVideoSurface = participant.state.equals("JOINED", ignoreCase = true) &&
+        participant.cameraEnabled &&
+        hasMediaPeer
+    val tileLabel = groupCallParticipantTileLabel(
+        displayName = participant.displayName,
+        state = participant.state,
+        cameraEnabled = participant.cameraEnabled,
+        hasMediaPeer = hasMediaPeer,
+        isRemoteVideoReady = isRemoteReady
+    )
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF111716))
+    ) {
+        if (shouldShowVideoSurface) {
+            VideoSurface(
+                modifier = Modifier.fillMaxSize(),
+                scaleMode = VideoScaleMode.FILL,
+                onSurfaceAvailable = { surface ->
+                    onRemoteSurfaceAvailable(participant.userId, surface)
+                },
+                onSurfaceDestroyed = { onRemoteSurfaceDestroyed(participant.userId) }
+            )
+        }
+        if (!shouldShowVideoSurface || !isRemoteReady) {
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AvatarCircle(
+                    name = participant.displayName,
+                    modifier = Modifier.size(50.dp)
+                )
+                Text(
+                    text = tileLabel,
+                    color = Color.White.copy(alpha = 0.88f),
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center
+                )
+            }
+        } else {
+            Text(
+                text = tileLabel,
+                color = Color.White,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp)
+                    .background(Color.Black.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            )
         }
     }
 }
@@ -1412,6 +1484,7 @@ private fun GroupCallLocalPreviewPip(
         ) {
             VideoSurface(
                 modifier = Modifier.fillMaxSize(),
+                scaleMode = VideoScaleMode.FILL,
                 onSurfaceAvailable = onLocalPreviewSurfaceAvailable,
                 onSurfaceDestroyed = onLocalPreviewSurfaceDestroyed
             )

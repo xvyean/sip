@@ -202,6 +202,54 @@ class MultiPeerRtpSessionTest {
         }
     }
 
+    @Test
+    fun `attributes a port-mismatched peer once the matching peers are identified`() {
+        // Same multi-party hazard as video: a peer whose real source port differs from the
+        // port it advertised must still be attributed once the other peers are identified,
+        // otherwise its audio is delivered with a null peerId (mixed under the wrong key).
+        val receiverPort = freeUdpPort()
+        val senderAPort = freeUdpPort()
+        val senderBPort = freeUdpPort()
+        val mismatchedRegisteredPort = freeUdpPort()
+        val receiver = MultiPeerRtpSession(receiverPort, payloadType = 0)
+        val senderA = MultiPeerRtpSession(senderAPort, payloadType = 0)
+        val senderB = MultiPeerRtpSession(senderBPort, payloadType = 0)
+        val received = Collections.synchronizedSet(mutableSetOf<String>())
+        val latchA = CountDownLatch(1)
+        val latchB = CountDownLatch(1)
+        receiver.listener = object : MultiPeerRtpSession.Listener {
+            override fun onRtpReceived(peerId: String?, pcmSamples: ShortArray) {
+                if (peerId == null || pcmSamples.isEmpty()) return
+                received.add(peerId)
+                if (peerId == "101") latchA.countDown()
+                if (peerId == "102") latchB.countDown()
+            }
+        }
+
+        try {
+            receiver.start(
+                listOf(
+                    RtpPeerEndpoint("101", "127.0.0.1", senderAPort),
+                    RtpPeerEndpoint("102", "127.0.0.1", mismatchedRegisteredPort)
+                )
+            )
+            senderA.start(listOf(RtpPeerEndpoint("recv", "127.0.0.1", receiverPort)))
+            senderB.start(listOf(RtpPeerEndpoint("recv", "127.0.0.1", receiverPort)))
+
+            senderA.sendFrame(ShortArray(RtpSession.FRAME_SIZE) { (it + 1).toShort() })
+            assertTrue(latchA.await(3, TimeUnit.SECONDS), "matching peer 101 should be received")
+
+            senderB.sendFrame(ShortArray(RtpSession.FRAME_SIZE) { (it + 2).toShort() })
+            assertTrue(latchB.await(3, TimeUnit.SECONDS), "port-mismatched peer 102 should still be attributed")
+
+            assertEquals(setOf("101", "102"), received)
+        } finally {
+            senderA.stop()
+            senderB.stop()
+            receiver.stop()
+        }
+    }
+
     private fun receivePacket(socket: DatagramSocket): ByteArray {
         socket.soTimeout = 2_000
         val buffer = ByteArray(2048)

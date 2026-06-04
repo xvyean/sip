@@ -112,6 +112,24 @@ class GroupCallUiPolicyTest {
     }
 
     @Test
+    fun `video grid balances columns against the available area`() {
+        // A single tile always fills the whole area.
+        assertEquals(1 to 1, groupCallVideoGridDimensions(count = 1, areaAspect = 0.46f))
+
+        // A tall phone area keeps small groups stacked in a single column.
+        assertEquals(1 to 2, groupCallVideoGridDimensions(count = 2, areaAspect = 0.46f))
+
+        // A wide desktop area places two tiles side by side instead of stacking them.
+        assertEquals(2 to 1, groupCallVideoGridDimensions(count = 2, areaAspect = 1.78f))
+
+        // Four tiles on a wide area form a balanced 2x2 grid.
+        assertEquals(2 to 2, groupCallVideoGridDimensions(count = 4, areaAspect = 1.78f))
+
+        // Nine tiles on a wide area form a 3x3 grid that fits on one screen.
+        assertEquals(3 to 3, groupCallVideoGridDimensions(count = 9, areaAspect = 1.78f))
+    }
+
+    @Test
     fun `member status list scrolls instead of truncating larger group calls`() {
         assertEquals(false, groupCallMemberStatusListShouldScroll(memberCount = 4))
         assertEquals(true, groupCallMemberStatusListShouldScroll(memberCount = 5))

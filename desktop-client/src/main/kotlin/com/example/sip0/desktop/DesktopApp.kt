@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,8 +30,10 @@ import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Shapes
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
+import androidx.compose.material.Typography
 import androidx.compose.material.lightColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
@@ -59,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -160,6 +164,56 @@ internal fun desktopGroupCallEntryEnabled(
     )
 }
 
+/**
+ * Centralised desktop design tokens. The palette intentionally keeps the existing
+ * ink-green / warm-orange / cream identity; this just gives it consistent shapes,
+ * elevation and surface colours so the whole client feels like one design language.
+ */
+internal object DesktopPalette {
+    val Primary = Color(0xFF19423A)
+    val PrimaryDark = Color(0xFF0F2F29)
+    val PrimarySoft = Color(0xFF2E6B5E)
+    val Accent = Color(0xFFC86B24)
+    val AccentSoft = Color(0xFF9E6B2E)
+
+    val Canvas = Color(0xFFF1ECE3)          // app background
+    val Surface = Color(0xFFFFFBF4)         // raised cards / panels
+    val SurfaceMuted = Color(0xFFF6F2EA)    // insets, list backgrounds
+    val SurfaceSelected = Color(0xFFE6EFEA) // selected list row
+
+    val RailBackground = Color(0xFF15201D)
+    val RailSelected = Color(0xFF26352F)
+    val RailIcon = Color(0xFF8E9C97)
+    val RailIconSelected = Color(0xFF9ED8C8)
+
+    val TextPrimary = Color(0xFF17241F)
+    val TextSecondary = Color(0xFF5C6B65)
+    val TextMuted = Color(0xFF8A958F)
+    val Divider = Color(0xFFE2DCD0)
+    val Danger = Color(0xFFB3261E)
+
+    // Modern gradient accents tuned to the green / teal / orange brand palette.
+    val HeroGradient = listOf(Color(0xFF1F5346), Color(0xFF2C7A68), Color(0xFF2F6F83))
+    val OrangeGradient = listOf(Color(0xFFD3781F), Color(0xFFB85C1B))
+    val CanvasGradient = listOf(Color(0xFFF5F1E9), Color(0xFFE7F0EB))
+}
+
+private val DesktopShapes = Shapes(
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(24.dp)
+)
+
+private val DesktopTypography = Typography().run {
+    copy(
+        h4 = h4.copy(fontWeight = FontWeight.Bold),
+        h5 = h5.copy(fontWeight = FontWeight.Bold),
+        h6 = h6.copy(fontWeight = FontWeight.SemiBold),
+        subtitle1 = subtitle1.copy(fontWeight = FontWeight.SemiBold),
+        button = button.copy(fontWeight = FontWeight.SemiBold)
+    )
+}
+
 fun main() = application {
     runCatching { FFmpegLogCallback.set() }
     val appDir = desktopAppDir()
@@ -175,9 +229,17 @@ fun main() = application {
                 primary = Color(0xFF19423A),
                 primaryVariant = Color(0xFF0F2F29),
                 secondary = Color(0xFFC86B24),
+                secondaryVariant = Color(0xFF9E6B2E),
                 background = Color(0xFFF4F0E8),
-                surface = Color(0xFFFFFBF4)
-            )
+                surface = Color(0xFFFFFBF4),
+                onPrimary = Color.White,
+                onSecondary = Color.White,
+                onBackground = Color(0xFF1A201E),
+                onSurface = Color(0xFF1A201E),
+                error = Color(0xFFB3261E)
+            ),
+            shapes = DesktopShapes,
+            typography = DesktopTypography
         ) {
             DesktopRoot(container, recorder)
         }
@@ -214,6 +276,7 @@ private fun DesktopRoot(
     var pendingGroupCallInviteSelection by remember {
         mutableStateOf<DesktopPendingGroupCallInviteSelection?>(null)
     }
+    var pendingCreateGroup by remember { mutableStateOf<DesktopCreateGroupSelection?>(null) }
 
     LaunchedEffect(selectedConversation?.conversationId) {
         selectedConversation?.conversationId?.let { conversationId ->
@@ -293,7 +356,7 @@ private fun DesktopRoot(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF4F0E8))
+            .background(DesktopPalette.Canvas)
     ) {
         DesktopNavRail(
             username = callState.username.ifBlank { "User" },
@@ -311,14 +374,14 @@ private fun DesktopRoot(
             modifier = Modifier
                 .fillMaxHeight()
                 .width(1.dp)
-                .background(Color(0xFF26302D))
+                .background(Color(0x14000000))
         )
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .background(Color(0xFFF4F0E8))
-                .padding(16.dp)
+                .background(DesktopPalette.Canvas)
+                .padding(horizontal = 20.dp, vertical = 18.dp)
         ) {
             DesktopStatusHeader(
                 selectedTab = selectedTab,
@@ -518,10 +581,10 @@ private fun DesktopRoot(
                     scope.launch { container.messagingService.rejectRequest(request) }
                 },
                 onCreateGroup = {
-                    scope.launch {
-                        val name = friends.joinToString(prefix = "Group: ", limit = 3) { it.alias ?: it.displayName }
-                        container.messagingService.createGroupWithFriends(name, friends)
-                    }
+                    pendingCreateGroup = DesktopCreateGroupSelection(mode = DesktopCreateGroupMode.CHAT)
+                },
+                onStartGroupCall = {
+                    pendingCreateGroup = DesktopCreateGroupSelection(mode = DesktopCreateGroupMode.CALL)
                 }
             )
 
@@ -627,7 +690,51 @@ private fun DesktopRoot(
             }
         )
     }
+    pendingCreateGroup?.let { selection ->
+        DesktopCreateGroupDialog(
+            friends = friends,
+            selection = selection,
+            onSelectionChange = { pendingCreateGroup = it },
+            onConfirm = {
+                val chosen = friends.filter { it.userId in selection.selectedUserIds }
+                if (chosen.isNotEmpty()) {
+                    val name = selection.name.trim().ifBlank {
+                        chosen.joinToString(limit = 3) { it.alias ?: it.displayName }
+                    }
+                    val mode = selection.mode
+                    pendingCreateGroup = null
+                    when (mode) {
+                        DesktopCreateGroupMode.CHAT -> scope.launch {
+                            container.messagingService.createGroupWithFriends(name, chosen)
+                        }
+                        DesktopCreateGroupMode.CALL -> {
+                            groupCallReturnTab = desktopGroupCallReturnTab(selectedTab)
+                            scope.launch {
+                                val groupId = runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        container.messagingService.createGroupWithFriends(name, chosen)
+                                    }
+                                }.getOrNull()
+                                if (!groupId.isNullOrBlank()) {
+                                    container.groupCallController.startCall(groupId, chosen.map { it.userId })
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            onDismiss = { pendingCreateGroup = null }
+        )
+    }
 }
+
+private enum class DesktopCreateGroupMode { CHAT, CALL }
+
+private data class DesktopCreateGroupSelection(
+    val mode: DesktopCreateGroupMode = DesktopCreateGroupMode.CHAT,
+    val name: String = "",
+    val selectedUserIds: Set<String> = emptySet()
+)
 
 private data class DesktopPendingGroupCallInviteSelection(
     val groupId: String,
@@ -733,6 +840,132 @@ private fun DesktopGroupCallInviteSelectorDialog(
 }
 
 @Composable
+private fun DesktopCreateGroupDialog(
+    friends: List<DesktopFriend>,
+    selection: DesktopCreateGroupSelection,
+    onSelectionChange: (DesktopCreateGroupSelection) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    fun toggle(userId: String) {
+        val updated = selection.selectedUserIds.toMutableSet().apply {
+            if (!add(userId)) remove(userId)
+        }
+        onSelectionChange(selection.copy(selectedUserIds = updated))
+    }
+    val isCall = selection.mode == DesktopCreateGroupMode.CALL
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isCall) "发起群聊通话" else "创建群聊", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().height(440.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = selection.name,
+                    onValueChange = { onSelectionChange(selection.copy(name = it)) },
+                    label = { Text("群名称（可选）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "选择成员 · 已选 ${selection.selectedUserIds.size} 人",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.caption,
+                        color = Color(0xFF6B7270)
+                    )
+                    TextButton(
+                        onClick = {
+                            onSelectionChange(selection.copy(selectedUserIds = friends.map { it.userId }.toSet()))
+                        }
+                    ) {
+                        Text("全选")
+                    }
+                    TextButton(onClick = { onSelectionChange(selection.copy(selectedUserIds = emptySet())) }) {
+                        Text("清空")
+                    }
+                }
+                if (friends.isEmpty()) {
+                    Text(
+                        text = "暂无好友可添加",
+                        color = Color(0xFF6B7270),
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                        items(friends) { friend ->
+                            val name = friend.alias ?: friend.displayName
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { toggle(friend.userId) }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = friend.userId in selection.selectedUserIds,
+                                    onCheckedChange = { toggle(friend.userId) }
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(name, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        friend.userId,
+                                        style = MaterialTheme.typography.caption,
+                                        color = Color(0xFF8A958F)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = selection.selectedUserIds.isNotEmpty()) {
+                Text(if (isCall) "发起通话" else "创建")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+@Composable
+private fun DesktopGradientButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    gradient: List<Color> = DesktopPalette.HeroGradient
+) {
+    val brush = if (enabled) {
+        Brush.linearGradient(gradient)
+    } else {
+        Brush.linearGradient(gradient.map { it.copy(alpha = 0.35f) })
+    }
+    Box(
+        modifier = modifier
+            .heightIn(min = 46.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(brush)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 22.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = Color.White, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
 private fun DesktopNavRail(
     username: String,
     selectedTab: DesktopTab,
@@ -744,14 +977,14 @@ private fun DesktopNavRail(
         modifier = Modifier
             .width(72.dp)
             .fillMaxHeight()
-            .background(Color(0xFF141817))
-            .padding(vertical = 16.dp),
+            .background(DesktopPalette.RailBackground)
+            .padding(vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            DesktopAvatar(name = username, modifier = Modifier.size(44.dp))
-            Spacer(modifier = Modifier.height(24.dp))
+            DesktopAvatar(name = username, modifier = Modifier.size(46.dp))
+            Spacer(modifier = Modifier.height(28.dp))
             DesktopTab.entries.forEach { tab ->
                 DesktopNavButton(
                     tab = tab,
@@ -763,10 +996,10 @@ private fun DesktopNavRail(
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             IconButton(onClick = onRefresh, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = Color(0xFFB9C5C0))
+                Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = DesktopPalette.RailIcon)
             }
             IconButton(onClick = onLogout, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Default.Logout, contentDescription = "退出", tint = Color(0xFFB9C5C0))
+                Icon(Icons.Default.Logout, contentDescription = "退出", tint = DesktopPalette.RailIcon)
             }
         }
     }
@@ -782,17 +1015,34 @@ private fun DesktopNavButton(
     Box(
         modifier = Modifier
             .padding(vertical = 6.dp)
-            .size(48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) Color(0xFF2C3533) else Color.Transparent)
-            .clickable(onClick = onClick),
+            .height(48.dp)
+            .width(58.dp),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = tab.title,
-            tint = if (selected) Color(0xFF9ED8C8) else Color(0xFF8E9593)
-        )
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(3.dp)
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(DesktopPalette.RailIconSelected)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (selected) DesktopPalette.RailSelected else Color.Transparent)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = tab.title,
+                tint = if (selected) DesktopPalette.RailIconSelected else DesktopPalette.RailIcon
+            )
+        }
     }
 }
 
@@ -817,10 +1067,30 @@ private fun DesktopStatusHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column {
-            Text(selectedTab.title, style = MaterialTheme.typography.h5, color = Color(0xFF12312B))
-            Text("SIP: $sipStatus", color = Color(0xFF4C5A55), style = MaterialTheme.typography.caption)
+            Text(selectedTab.title, style = MaterialTheme.typography.h5, color = DesktopPalette.TextPrimary)
+            Text("SIP: $sipStatus", color = DesktopPalette.TextSecondary, style = MaterialTheme.typography.caption)
         }
-        Text(messagingStatus, color = Color(0xFF4C5A55), style = MaterialTheme.typography.caption)
+        DesktopStatusPill(text = messagingStatus)
+    }
+}
+
+@Composable
+private fun DesktopStatusPill(text: String) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(DesktopPalette.SurfaceMuted)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(DesktopPalette.PrimarySoft)
+        )
+        Text(text, color = DesktopPalette.TextSecondary, style = MaterialTheme.typography.caption)
     }
 }
 
@@ -978,55 +1248,97 @@ private fun LoginScreen(
     onServerIpChanged: (String) -> Unit,
     onLogin: () -> Unit
 ) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(DesktopPalette.CanvasGradient)),
+        contentAlignment = Alignment.Center
+    ) {
         Card(
-            modifier = Modifier.width(440.dp),
-            backgroundColor = Color(0xFFFCFAF4),
-            shape = RoundedCornerShape(14.dp),
-            elevation = 2.dp
+            modifier = Modifier.width(430.dp).clip(RoundedCornerShape(26.dp)),
+            backgroundColor = DesktopPalette.Surface,
+            shape = RoundedCornerShape(26.dp),
+            elevation = 12.dp
         ) {
-            Column(modifier = Modifier.padding(26.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("\u684c\u9762\u7aef\u767b\u5f55", style = MaterialTheme.typography.h5, fontWeight = FontWeight.Bold)
-                    Text(
-                        "\u8fde\u63a5\u684c\u9762\u7aef SIP \u4e0e\u6d88\u606f\u670d\u52a1",
-                        style = MaterialTheme.typography.body2,
-                        color = Color(0xFF4C5A55)
-                    )
-                }
-                Text("\u8d26\u53f7\u4fe1\u606f", style = MaterialTheme.typography.subtitle2, color = Color(0xFF4C5A55))
-                OutlinedTextField(
-                    value = state.username,
-                    onValueChange = onUsernameChanged,
-                    label = { Text("SIP \u7528\u6237") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = state.password,
-                    onValueChange = onPasswordChanged,
-                    label = { Text("\u5bc6\u7801") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("\u670d\u52a1\u5730\u5740", style = MaterialTheme.typography.subtitle2, color = Color(0xFF4C5A55))
-                OutlinedTextField(
-                    value = state.serverIp,
-                    onValueChange = onServerIpChanged,
-                    label = { Text("\u670d\u52a1\u5668 IP") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Card(backgroundColor = Color(0xFFF8F5EE), elevation = 0.dp, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("\u767b\u5f55\u72b6\u6001: ${desktopCallStatusLabel(state.status)}", style = MaterialTheme.typography.body2)
-                        Text("\u6d88\u606f\u72b6\u6001: ${desktopCallStatusLabel(messagingStatus)}", style = MaterialTheme.typography.body2)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.linearGradient(DesktopPalette.HeroGradient))
+                        .padding(horizontal = 30.dp, vertical = 30.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color.White.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Videocam,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "\u684c\u9762\u7aef\u767b\u5f55",
+                            style = MaterialTheme.typography.h5,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            "\u8fde\u63a5\u684c\u9762\u7aef SIP \u4e0e\u6d88\u606f\u670d\u52a1",
+                            style = MaterialTheme.typography.body2,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
                     }
                 }
-                Button(
-                    onClick = onLogin,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = state.username.isNotBlank() && state.password.isNotBlank() && state.serverIp.isNotBlank()
+                Column(
+                    modifier = Modifier.padding(horizontal = 30.dp, vertical = 26.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text("\u767b\u5f55")
+                    Text("\u8d26\u53f7\u4fe1\u606f", style = MaterialTheme.typography.subtitle2, color = DesktopPalette.TextSecondary)
+                    OutlinedTextField(
+                        value = state.username,
+                        onValueChange = onUsernameChanged,
+                        label = { Text("SIP \u7528\u6237") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = state.password,
+                        onValueChange = onPasswordChanged,
+                        label = { Text("\u5bc6\u7801") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("\u670d\u52a1\u5730\u5740", style = MaterialTheme.typography.subtitle2, color = DesktopPalette.TextSecondary)
+                    OutlinedTextField(
+                        value = state.serverIp,
+                        onValueChange = onServerIpChanged,
+                        label = { Text("\u670d\u52a1\u5668 IP") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Card(
+                        backgroundColor = DesktopPalette.SurfaceMuted,
+                        elevation = 0.dp,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("\u767b\u5f55\u72b6\u6001: ${desktopCallStatusLabel(state.status)}", style = MaterialTheme.typography.body2)
+                            Text("\u6d88\u606f\u72b6\u6001: ${desktopCallStatusLabel(messagingStatus)}", style = MaterialTheme.typography.body2)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    DesktopGradientButton(
+                        text = "\u767b\u5f55",
+                        onClick = onLogin,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = state.username.isNotBlank() && state.password.isNotBlank() && state.serverIp.isNotBlank()
+                    )
                 }
             }
         }
@@ -1062,14 +1374,14 @@ private fun ChatsScreen(
 ) {
     Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(
-            modifier = Modifier.width(320.dp).fillMaxHeight(),
-            backgroundColor = Color(0xFFF8F5EE),
-            shape = RoundedCornerShape(14.dp),
-            elevation = 0.dp
+            modifier = Modifier.width(300.dp).fillMaxHeight(),
+            backgroundColor = DesktopPalette.Surface,
+            shape = RoundedCornerShape(18.dp),
+            elevation = 1.dp
         ) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxSize().padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 items(conversations) { conversation ->
                     DesktopConversationItem(
@@ -1083,9 +1395,9 @@ private fun ChatsScreen(
 
         Card(
             modifier = Modifier.weight(1f).fillMaxHeight(),
-            backgroundColor = Color(0xFFFFFBF4),
-            shape = RoundedCornerShape(14.dp),
-            elevation = 0.dp
+            backgroundColor = DesktopPalette.Surface,
+            shape = RoundedCornerShape(18.dp),
+            elevation = 1.dp
         ) {
             if (selectedConversation == null) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1428,7 +1740,7 @@ private fun DesktopConversationItem(
             .fillMaxWidth()
             .height(72.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color(0xFFE2ECE7) else Color.Transparent)
+            .background(if (selected) DesktopPalette.SurfaceSelected else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1516,7 +1828,7 @@ private fun DesktopMessageBubble(
                 } else {
                     RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)
                 },
-                elevation = 0.dp,
+                elevation = 1.dp,
                 modifier = Modifier.widthIn(max = 440.dp)
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -1804,7 +2116,8 @@ private fun FriendsScreen(
     onSendRequest: () -> Unit,
     onAccept: (DesktopFriendRequest) -> Unit,
     onReject: (DesktopFriendRequest) -> Unit,
-    onCreateGroup: () -> Unit
+    onCreateGroup: () -> Unit,
+    onStartGroupCall: () -> Unit
 ) {
     Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -1825,8 +2138,21 @@ private fun FriendsScreen(
                 Button(onClick = onSendRequest, enabled = addFriendId.isNotBlank()) {
                     Text("\u53d1\u9001\u7533\u8bf7")
                 }
-                Button(onClick = onCreateGroup, enabled = friends.isNotEmpty()) {
-                    Text("\u521b\u5efa\u597d\u53cb\u7fa4\u804a")
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DesktopGradientButton(
+                        text = "\u521b\u5efa\u7fa4\u804a",
+                        onClick = onCreateGroup,
+                        modifier = Modifier.weight(1f),
+                        enabled = friends.isNotEmpty(),
+                        gradient = DesktopPalette.HeroGradient
+                    )
+                    DesktopGradientButton(
+                        text = "\u53d1\u8d77\u7fa4\u804a\u901a\u8bdd",
+                        onClick = onStartGroupCall,
+                        modifier = Modifier.weight(1f),
+                        enabled = friends.isNotEmpty(),
+                        gradient = DesktopPalette.OrangeGradient
+                    )
                 }
                 Spacer(modifier = Modifier.height(16.dp))
                 Text("\u597d\u53cb\u5217\u8868 (${friends.size})", style = MaterialTheme.typography.h6)
@@ -2259,15 +2585,15 @@ private fun CallScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFFF4F0E8))
+                    .background(DesktopPalette.Canvas)
                     .padding(28.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Card(
                     modifier = Modifier.width(560.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    backgroundColor = Color(0xFFFFFBF4),
-                    elevation = 2.dp
+                    shape = RoundedCornerShape(22.dp),
+                    backgroundColor = DesktopPalette.Surface,
+                    elevation = 4.dp
                 ) {
                     Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text("SIP 通话控制", style = MaterialTheme.typography.h5, color = Color(0xFF12312B))

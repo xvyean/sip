@@ -220,16 +220,14 @@ internal class DesktopGroupVideoEngine(
     @Synchronized
     private fun stopCapture() {
         val capture = captureThread
-        val recorder = frameRecorder
-        val grabber = cameraGrabber
         captureThread = null
         frameRecorder = null
         cameraGrabber = null
 
-        runCatching { recorder?.stop() }
-        runCatching { recorder?.release() }
-        runCatching { grabber?.stop() }
-        runCatching { grabber?.release() }
+        // The capture loop exits once running/cameraEnabled flips false (its grab() returns
+        // within a frame interval), and its own finally stops/releases the recorder and
+        // grabber. Joining here — instead of releasing those native objects from this thread —
+        // avoids freeing them while the capture thread is still inside grab()/record().
         joinThread(capture)
         captureRunning.set(false)
         _localPreview.value = null
@@ -369,8 +367,11 @@ internal class DesktopGroupVideoEngine(
             "Stopping group remote decoder pipeline user=$userId " +
                 "fed=${pipeline.feedCount.get()} decoded=${pipeline.decodeCount.get()} drops=${pipeline.queueDropCount.get()}"
         )
-        runCatching { pipeline.decoder.stop() }
-        runCatching { pipeline.decoder.release() }
+        // Removing the pipeline from the map signals both worker threads to leave their loops.
+        // Unblock the parked grabImage() (without freeing the native grabber), then join the
+        // threads; the decode thread's finally is the single owner of decoder.stop()/release(),
+        // so the native decoder is never freed while another thread is still using it.
+        runCatching { pipeline.decoder.unblock() }
         joinThread(pipeline.feedThread)
         joinThread(pipeline.decodeThread)
         _remotePreviews.value = _remotePreviews.value.toMutableMap().apply { remove(userId) }

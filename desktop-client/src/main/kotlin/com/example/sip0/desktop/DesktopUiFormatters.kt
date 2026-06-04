@@ -83,6 +83,56 @@ fun desktopCallStatusLabel(status: String): String {
     }
 }
 
+/**
+ * Chooses the number of columns and rows that best fill the available area for [count] video
+ * tiles. The grid is balanced against the area orientation ([areaAspect] = width / height) so a
+ * wide window favours side-by-side tiles while a tall window favours stacked tiles. The winning
+ * layout maximises the displayed area of a [tileAspect] (16:9 by default) frame inside its cell,
+ * which keeps tiles as large as possible and minimises cropping.
+ *
+ * Returns a `columns to rows` pair; `rows` is the number of rows needed to hold every tile, so the
+ * last row may be partially filled and should be centred by the caller.
+ */
+fun desktopVideoGridDimensions(
+    count: Int,
+    areaAspect: Double,
+    tileAspect: Double = 16.0 / 9.0
+): Pair<Int, Int> {
+    if (count <= 1) return 1 to 1
+    val safeArea = if (areaAspect.isFinite() && areaAspect > 0.0) areaAspect else 1.0
+    val preferMoreColumnsOnTie = safeArea >= 1.0
+    var bestColumns = 1
+    var bestRows = count
+    var bestArea = -1.0
+    for (columns in 1..count) {
+        val rows = (count + columns - 1) / columns
+        val cellWidth = safeArea / columns
+        val cellHeight = 1.0 / rows
+        val cellAspect = cellWidth / cellHeight
+        val usedWidth: Double
+        val usedHeight: Double
+        if (cellAspect > tileAspect) {
+            usedHeight = cellHeight
+            usedWidth = cellHeight * tileAspect
+        } else {
+            usedWidth = cellWidth
+            usedHeight = cellWidth / tileAspect
+        }
+        val area = usedWidth * usedHeight
+        val better = when {
+            area > bestArea + 1e-9 -> true
+            area > bestArea - 1e-9 -> preferMoreColumnsOnTie
+            else -> false
+        }
+        if (better) {
+            bestArea = area
+            bestColumns = columns
+            bestRows = rows
+        }
+    }
+    return bestColumns to bestRows
+}
+
 fun desktopGroupVideoPlaceholderLabel(
     hasError: Boolean,
     isStarting: Boolean,

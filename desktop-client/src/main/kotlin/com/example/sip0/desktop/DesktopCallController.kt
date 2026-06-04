@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 data class DesktopCallState(
     val username: String = "100",
     val password: String = "100",
-    val serverIp: String = "10.29.92.2",
+    val serverIp: String = "10.129.46.75",
     val status: String = "Not logged in",
     val loggedIn: Boolean = false,
     val targetNumber: String = "101",

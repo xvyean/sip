@@ -4,6 +4,7 @@ import java.net.DatagramPacket
 import java.net.BindException
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.random.Random
@@ -52,6 +53,11 @@ class MultiPeerRtpSession(
     private var sequenceNumber: Int = Random.nextInt(0, 65536)
     private var timestamp: Long = Random.nextLong(0, 0xFFFFFFFFL)
 
+    // Learned SSRC -> peerId attribution; see MultiPeerVideoRtpSession for the rationale.
+    // Demuxing by source IP:port alone is fragile in multi-party calls, so once a stream is
+    // confidently attributed we pin its SSRC and keep delivering it there for the session.
+    private val ssrcToPeerId = ConcurrentHashMap<Int, String>()
+
     fun start(initialPeers: List<RtpPeerEndpoint> = emptyList()) {
         if (running.get()) {
             updatePeers(initialPeers)
@@ -84,6 +90,8 @@ class MultiPeerRtpSession(
                 port = peer.port
             )
         }
+        val activeIds = peers.mapTo(mutableSetOf()) { it.peerId }
+        ssrcToPeerId.entries.removeAll { it.value !in activeIds }
     }
 
     fun stop() {
@@ -96,6 +104,7 @@ class MultiPeerRtpSession(
         boundLocalPort = 0
         recvThread = null
         peers = emptyList()
+        ssrcToPeerId.clear()
     }
 
     fun sendFrame(pcm: ShortArray) {
@@ -142,11 +151,39 @@ class MultiPeerRtpSession(
         val payloadLen = packet.length - payloadOffset
         if (payloadLen <= 0) return
 
-        val peerId = peers
-            .firstOrNull { it.sourceKey == "${packet.address.hostAddress}:${packet.port}" }
-            ?.peerId
+        val sourceIp = packet.address.hostAddress
+        val peerId = resolvePeerId("$sourceIp:${packet.port}", sourceIp, readSsrc(packet.data))
         val decoded = G711Codec.decode(payloadType, packet.data, payloadOffset, payloadLen)
         listener?.onRtpReceived(peerId, decoded)
+    }
+
+    private fun readSsrc(data: ByteArray): Int {
+        return ((data[8].toInt() and 0xFF) shl 24) or
+            ((data[9].toInt() and 0xFF) shl 16) or
+            ((data[10].toInt() and 0xFF) shl 8) or
+            (data[11].toInt() and 0xFF)
+    }
+
+    /**
+     * Resolves which configured peer a packet belongs to, tolerating a source port that
+     * differs from the advertised one (ephemeral-bind fallback, rebind, NAT) and a
+     * multi-homed sender egressing from a different interface. Once attributed, the SSRC is
+     * pinned so the stream stays stable. See MultiPeerVideoRtpSession.resolvePeerId.
+     */
+    private fun resolvePeerId(sourceKey: String, sourceIp: String, ssrc: Int): String? {
+        val currentPeers = peers
+        ssrcToPeerId[ssrc]?.let { pinned ->
+            if (currentPeers.any { it.peerId == pinned }) return pinned
+            ssrcToPeerId.remove(ssrc)
+        }
+        val pinnedPeerIds = ssrcToPeerId.values.toSet()
+        val unpinned = currentPeers.filter { it.peerId !in pinnedPeerIds }
+        val resolved = currentPeers.firstOrNull { it.sourceKey == sourceKey }
+            ?: unpinned.singleOrNull { it.address.hostAddress == sourceIp }
+            ?: unpinned.singleOrNull()
+        val peerId = resolved?.peerId ?: return null
+        ssrcToPeerId[ssrc] = peerId
+        return peerId
     }
 
     private fun bindSocket(requestedPort: Int): DatagramSocket {

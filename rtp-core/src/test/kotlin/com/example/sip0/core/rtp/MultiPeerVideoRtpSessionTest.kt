@@ -291,6 +291,61 @@ class MultiPeerVideoRtpSessionTest {
         }
     }
 
+    @Test
+    fun `attributes a port-mismatched peer once the matching peers are identified`() {
+        // Reproduces the multi-party bug: a peer (e.g. a PC behind an ephemeral-port
+        // fallback or a multi-homed interface) sends video from a source port that does
+        // not match the port it advertised. With 2+ registered peers the old demux had no
+        // fallback and silently dropped that stream. Once the well-behaved peers are
+        // identified, the odd one out must still be attributed to the remaining peer.
+        val receiverPort = freeUdpPort()
+        val senderAPort = freeUdpPort()
+        val senderBPort = freeUdpPort()
+        val mismatchedRegisteredPort = freeUdpPort()
+        val receiver = MultiPeerVideoRtpSession(receiverPort, payloadType = 96)
+        val senderA = VideoRtpSession(senderAPort, payloadType = 96)
+        val senderB = VideoRtpSession(senderBPort, payloadType = 96)
+        val received = Collections.synchronizedMap(mutableMapOf<String, ByteArray>())
+        val latchA = CountDownLatch(1)
+        val latchB = CountDownLatch(1)
+        receiver.listener = object : MultiPeerVideoRtpSession.Listener {
+            override fun onVideoNalReceived(peerId: String?, nalData: ByteArray, timestampUs: Long) {
+                if (peerId == null) return
+                received[peerId] = nalData
+                if (peerId == "101") latchA.countDown()
+                if (peerId == "102") latchB.countDown()
+            }
+        }
+
+        try {
+            receiver.start(
+                listOf(
+                    // 101 advertises the port it really sends from (symmetric RTP, e.g. a phone).
+                    RtpPeerEndpoint("101", "127.0.0.1", senderAPort),
+                    // 102 advertises a port that does NOT match its real source port (the odd PC).
+                    RtpPeerEndpoint("102", "127.0.0.1", mismatchedRegisteredPort)
+                )
+            )
+            senderA.start("127.0.0.1", receiverPort)
+            senderB.start("127.0.0.1", receiverPort)
+
+            val nalA = byteArrayOf(0x65, 0x01, 0x02)
+            senderA.sendNalUnit(nalA, presentationTimeUs = 11_000, isLastNalOfFrame = true)
+            assertTrue(latchA.await(3, TimeUnit.SECONDS), "matching peer 101 should be received")
+
+            val nalB = byteArrayOf(0x65, 0x03, 0x04)
+            senderB.sendNalUnit(nalB, presentationTimeUs = 12_000, isLastNalOfFrame = true)
+            assertTrue(latchB.await(3, TimeUnit.SECONDS), "port-mismatched peer 102 should still be attributed")
+
+            assertArrayEquals(nalA, received["101"])
+            assertArrayEquals(nalB, received["102"])
+        } finally {
+            senderA.stop()
+            senderB.stop()
+            receiver.stop()
+        }
+    }
+
     private fun receivePacket(socket: DatagramSocket): ByteArray {
         socket.soTimeout = 2_000
         val buffer = ByteArray(2048)

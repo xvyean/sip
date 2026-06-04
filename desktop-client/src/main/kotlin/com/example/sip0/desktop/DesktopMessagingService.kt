@@ -214,15 +214,16 @@ class DesktopMessagingService(
         refreshConversations()
     }
 
-    suspend fun createGroupWithFriends(name: String, friends: List<DesktopFriend>) {
-        if (friends.isEmpty()) return
-        groupApi.createGroup(
+    suspend fun createGroupWithFriends(name: String, friends: List<DesktopFriend>): String? {
+        if (friends.isEmpty()) return null
+        val group = groupApi.createGroup(
             CreateGroupRequest(
                 name = name,
                 memberUserIds = friends.map { it.userId }
             )
         )
         refreshConversations()
+        return group.groupId
     }
 
     suspend fun sendAttachment(

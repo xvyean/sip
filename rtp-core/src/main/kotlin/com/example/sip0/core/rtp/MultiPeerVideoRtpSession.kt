@@ -4,6 +4,7 @@ import java.net.DatagramPacket
 import java.net.BindException
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.random.Random
@@ -58,6 +59,12 @@ class MultiPeerVideoRtpSession(
     private var sequenceNumber: Int = Random.nextInt(0, 65536)
     private val fuaAssemblies = mutableMapOf<String, FuaAssembly>()
 
+    // Learned SSRC -> peerId attribution. Demuxing by source IP:port alone is fragile in
+    // multi-party calls (a peer may send from an ephemeral fallback port or a different
+    // interface than it advertised), so once a stream is confidently attributed to a peer
+    // we pin its SSRC and keep delivering it there for the rest of the session.
+    private val ssrcToPeerId = ConcurrentHashMap<Int, String>()
+
     fun start(initialPeers: List<RtpPeerEndpoint> = emptyList()) {
         if (running.get()) {
             updatePeers(initialPeers)
@@ -91,6 +98,8 @@ class MultiPeerVideoRtpSession(
                 port = peer.port
             )
         }
+        val activeIds = peers.mapTo(mutableSetOf()) { it.peerId }
+        ssrcToPeerId.entries.removeAll { it.value !in activeIds }
     }
 
     fun stop() {
@@ -104,6 +113,7 @@ class MultiPeerVideoRtpSession(
         recvThread = null
         peers = emptyList()
         fuaAssemblies.clear()
+        ssrcToPeerId.clear()
         Log.i(TAG, "Multi-peer video RTP stopped")
     }
 
@@ -201,6 +211,41 @@ class MultiPeerVideoRtpSession(
         }
     }
 
+    private fun readSsrc(data: ByteArray): Int {
+        return ((data[8].toInt() and 0xFF) shl 24) or
+            ((data[9].toInt() and 0xFF) shl 16) or
+            ((data[10].toInt() and 0xFF) shl 8) or
+            (data[11].toInt() and 0xFF)
+    }
+
+    /**
+     * Resolves which configured peer an incoming packet belongs to. Source IP:port is the
+     * most reliable signal when symmetric RTP holds, but in real multi-party calls a peer's
+     * actual source port can differ from the port it advertised (ephemeral-bind fallback,
+     * rebind, NAT) and a multi-homed host may egress from a different interface than it
+     * advertised. So we fall back progressively and pin the SSRC once attributed, which
+     * keeps that stream stable for the rest of the session.
+     */
+    private fun resolvePeerId(sourceKey: String, sourceIp: String, ssrc: Int): String? {
+        val currentPeers = peers
+        // 1. Already attributed: keep the stream on its peer while that peer is still present.
+        ssrcToPeerId[ssrc]?.let { pinned ->
+            if (currentPeers.any { it.peerId == pinned }) return pinned
+            ssrcToPeerId.remove(ssrc)
+        }
+        val pinnedPeerIds = ssrcToPeerId.values.toSet()
+        val unpinned = currentPeers.filter { it.peerId !in pinnedPeerIds }
+        val resolved = currentPeers.firstOrNull { it.sourceKey == sourceKey }
+            // Same IP, different port (ephemeral fallback / rebind): unambiguous IP match.
+            ?: unpinned.singleOrNull { it.address.hostAddress == sourceIp }
+            // The odd one out: every other peer is attributed, so the remaining stream must
+            // belong to the only remaining peer (generalises the old single-peer fallback).
+            ?: unpinned.singleOrNull()
+        val peerId = resolved?.peerId ?: return null
+        ssrcToPeerId[ssrc] = peerId
+        return peerId
+    }
+
     private fun processIncomingPacket(packet: DatagramPacket) {
         val data = packet.data
         val length = packet.length
@@ -213,10 +258,9 @@ class MultiPeerVideoRtpSession(
             ((data[6].toLong() and 0xFF) shl 8) or
             (data[7].toLong() and 0xFF)
         val timestampUs = rtpTimestamp * 1_000_000 / CLOCK_RATE
-        val sourceKey = "${packet.address.hostAddress}:${packet.port}"
-        val currentPeers = peers
-        val peerId = currentPeers.firstOrNull { it.sourceKey == sourceKey }?.peerId
-            ?: currentPeers.singleOrNull()?.peerId
+        val sourceIp = packet.address.hostAddress
+        val sourceKey = "$sourceIp:${packet.port}"
+        val peerId = resolvePeerId(sourceKey, sourceIp, readSsrc(data))
 
         val payloadOffset = RTP_HEADER_SIZE
         val payloadLen = length - payloadOffset
